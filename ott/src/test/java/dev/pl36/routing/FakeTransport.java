@@ -1,5 +1,6 @@
 package dev.pl36.routing;
 
+import dev.pl36.routing.api.OverlayTransport;
 import dev.pl36.routing.api.Scheduler;
 
 import java.util.ArrayList;
@@ -27,12 +28,7 @@ import java.util.Random;
  * <p>Failure modes: none — faults are the point; use
  * {@link #deliveries()} to assert what arrived.</p>
  */
-public final class FakeTransport {
-
-    /** What a node actually receives. */
-    public interface Receiver {
-        void onMessage(int fromNodeId, Object message);
-    }
+public final class FakeTransport implements OverlayTransport {
 
     /** One message that reached a receiver. */
     public record Delivery(int fromNodeId, int toNodeId, Object message) {
