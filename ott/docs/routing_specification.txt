@@ -1,0 +1,72 @@
+Routing protocol.
+
+Assumptions:
+- Reliable message delivery (tcp)
+- Processes know the weights between each other
+
+Types:
+  Route(streamer_id: int, acc_weight: int, path: list[int])
+
+Process state:
+- id: int
+- routes: dict[streamer_id, Route]
+- streamer_ids: list[ind]
+
+Initial state:
+id and streamer_ids are configurated at startup
+for id in streamer_ids:
+  routes[id] = (MAX_INT, [])
+
+Messages payload:
+- streamer_id: int
+- weight
+- path: list[int]
+
+Events:
+- route receipt
+- neighbour up
+- neighbout down
+- edge weight change
+
+Helper functions:
+
+- min(route1, route2):
+    if route1 < route2:
+      return route1
+    return route2
+
+- send(to_pid, streamer_id, path) # sends message to process
+- weight_service.get(neigh_pid) # returns the weight of the edge
+
+
+Functions:
+
+- handle_route_receipt(self, msg):
+    if self.id in msg.path:
+      return
+    edge_weight = weight_service.get(msg.path[0])
+    new_route_weight = edge_weight + msg.weight
+    cur_route = self.routes[msg.streamer_id]
+    new_route = Route(msg.streamer_id, new_route_weight, list_prepend(self.id, msg.path))
+    best_route = min(cur_route, new_route)
+    if best_route == new_route:
+      for neigh in self.neighbours:
+        send(neigh, best_route)
+
+- handle_neighbour_up(self, neigh_pid):
+    for _, route in self.routes:
+      send(neigh, route)
+
+- handle_neighbour_down(self, neigh_pid):
+    for streamer_id, route in self.routes:
+      if neigh_pid in route.path: # potentially save the next hop node so we can dinamically create a new edge
+        self.routes[streamer_id] = Route(streamer_id, MAX_INT, [])
+      send(neigh, route)
+
+      
+
+- handle_weight_change(self, neigh_pid, new_weight, old_weight):
+    for streamer_id, route in self.routes:
+      if neigh_pid in route.path:
+        routes[streamer_id] = fix_weight(route, )
+        
