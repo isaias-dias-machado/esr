@@ -6,6 +6,23 @@ services:
     command: core-daemon
     environment:
       - DISPLAY
+      # ott (TP2) — every timer of the overlay program, with its default
+      # value. Inherited by every process started inside the container (the
+      # overlay nodes run inside CORE emulated networks). The full list is
+      # documented in the CLI help (`ott` with no arguments) and read by
+      # dev.pl36.OttConfig at startup.
+      - OTT_ROUTING_PERIOD_MILLIS=500
+      - OTT_LIVENESS_TIMEOUT_MILLIS=2000
+      - OTT_LIVENESS_SWEEP_MILLIS=100
+      - OTT_LATENCY_EWMA_ALPHA=0.3
+      - OTT_LATENCY_LOW_THRESHOLD_MILLIS=25
+      - OTT_LATENCY_HIGH_THRESHOLD_MILLIS=100
+      - OTT_CONNECT_TIMEOUT_MILLIS=2000
+      - OTT_REDIAL_DELAY_MILLIS=1000
+      - OTT_HANDSHAKE_TIMEOUT_MILLIS=5000
+      - OTT_GOODBYE_FLUSH_MILLIS=500
+      - OTT_TREE_LOG_PERIOD_MILLIS=1000
+      - OTT_FPS=10
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ./volume:/volume
@@ -20,6 +37,23 @@ services:
     command: core-daemon
     environment:
       - DISPLAY
+      # ott (TP2) — every timer of the overlay program, with its default
+      # value. Inherited by every process started inside the container (the
+      # overlay nodes run inside CORE emulated networks). The full list is
+      # documented in the CLI help (`ott` with no arguments) and read by
+      # dev.pl36.OttConfig at startup.
+      - OTT_ROUTING_PERIOD_MILLIS=500
+      - OTT_LIVENESS_TIMEOUT_MILLIS=2000
+      - OTT_LIVENESS_SWEEP_MILLIS=100
+      - OTT_LATENCY_EWMA_ALPHA=0.3
+      - OTT_LATENCY_LOW_THRESHOLD_MILLIS=25
+      - OTT_LATENCY_HIGH_THRESHOLD_MILLIS=100
+      - OTT_CONNECT_TIMEOUT_MILLIS=2000
+      - OTT_REDIAL_DELAY_MILLIS=1000
+      - OTT_HANDSHAKE_TIMEOUT_MILLIS=5000
+      - OTT_GOODBYE_FLUSH_MILLIS=500
+      - OTT_TREE_LOG_PERIOD_MILLIS=1000
+      - OTT_FPS=10
     volumes:
       - ./volume:/volume
       - ./.bashrc:/root/.bashrc

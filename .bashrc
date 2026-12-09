@@ -103,3 +103,10 @@ fi
 cd /volume
 
 export PATH="$PATH:/root/.local/bin"
+# --- ott (ESR TP2) — launcher alias ---
+# `ott` is the program (see ott/scripts/ott.sh). The alias appears once the
+# checkout is deployed into the container at /volume/tp2/ott; until then this
+# block is inert.
+if [ -x /volume/tp2/ott/scripts/ott.sh ]; then
+    alias ott='/volume/tp2/ott/scripts/ott.sh'
+fi

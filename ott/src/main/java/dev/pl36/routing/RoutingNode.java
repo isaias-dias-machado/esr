@@ -44,32 +44,36 @@ public final class RoutingNode {
     private final FlowTable table;
     private final NeighbourAdverts adverts = new NeighbourAdverts();
     private final LivenessService liveness;
-    private final LatencyCostService costs = new LatencyCostService();
+    private final LatencyCostService costs;
     private final Set<Integer> knownServers;
     private Scheduler.TaskHandle tickHandle;
     private boolean running;
 
     public RoutingNode(int selfId, Topology topology, OverlayTransport transport, Scheduler scheduler) {
-        this(selfId, topology, transport, scheduler, DEFAULT_PERIOD_MILLIS);
+        this(selfId, topology, transport, scheduler, RoutingConfig.DEFAULTS);
     }
 
     /**
-     * @param selfId       the node this process represents
-     * @param topology     the static overlay graph
-     * @param transport    the transport seam (fake in tests, TCP later)
-     * @param scheduler    the time seam
-     * @param periodMillis the LearnPath/advertise period
+     * @param selfId    the node this process represents
+     * @param topology  the static overlay graph
+     * @param transport the transport seam (fake in tests, TCP later)
+     * @param scheduler the time seam
+     * @param config    every timer of this node: the LearnPath/advertise
+     *                  period and the liveness/latency service knobs
      */
     public RoutingNode(int selfId, Topology topology, OverlayTransport transport, Scheduler scheduler,
-                       long periodMillis) {
+                       RoutingConfig config) {
         this.selfId = selfId;
         this.topology = topology;
         this.transport = transport;
         this.scheduler = scheduler;
-        this.periodMillis = periodMillis;
+        this.periodMillis = config.routingPeriodMillis();
         this.table = new FlowTable(selfId, topology);
         this.knownServers = Set.copyOf(topology.servers());
-        this.liveness = new LivenessService(topology.neighboursOf(selfId), scheduler);
+        this.liveness = new LivenessService(topology.neighboursOf(selfId),
+                config.livenessTimeoutMillis(), config.livenessSweepPeriodMillis(), scheduler);
+        this.costs = new LatencyCostService(config.latencyEwmaAlpha(),
+                config.latencyLowThresholdMillis(), config.latencyHighThresholdMillis());
         this.liveness.addListener(new NeighbourListener() {
             @Override
             public void onNeighbourUp(int neighbourId) {

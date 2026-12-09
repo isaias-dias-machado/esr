@@ -59,12 +59,14 @@ import java.util.concurrent.atomic.AtomicReference;
  *       wanted flow arriving on the UDP listen port.</li>
  * </ul>
  *
- * <p>All streaming defaults are hardcoded (the ProgEx values) and overridable
- * by CLI flags: push destination {@code 127.0.0.1:25000}, video
- * {@code resorces/movie.Mjpeg}, flow {@code movie.Mjpeg} (the bare file name),
- * 10 fps, client listen port 25000, control port 25001. {@code --video},
- * {@code --want} and {@code --flow} repeat; {@code --want} is an alias of
- * {@code --flow}.</p>
+ * <p>Streaming defaults (push destination {@code 127.0.0.1:25000}, video
+ * {@code resorces/movie.Mjpeg}, flow {@code movie.Mjpeg}, 10 fps, client
+ * listen port 25000, control port 25001) are overridable by CLI flags;
+ * every timer of the program (routing periods, liveness, latency buckets,
+ * messenger lifecycle, frame rate) is additionally configurable through
+ * {@code OTT_*} environment variables — the full list is part of the CLI
+ * help. {@code --video}, {@code --want} and {@code --flow} repeat;
+ * {@code --want} is an alias of {@code --flow}.</p>
  */
 public class Main {
 
@@ -79,9 +81,6 @@ public class Main {
 
     /** Default client listen port. */
     private static final int DEFAULT_LISTEN_PORT = 25000;
-
-    /** Default frame rate of the streamed videos. */
-    private static final int DEFAULT_FPS = 10;
 
     /** Default TCP port of the server's control channel. */
     private static final int DEFAULT_CONTROL_PORT = 25001;
@@ -119,17 +118,32 @@ public class Main {
                                                        also join the routing overlay as scenario node <id>:
                                                        servers anchor their own trees, clients join as leaves
             defaults: video=resorces/movie.Mjpeg flow=movie.Mjpeg fps=10 listen=25000 control=25001 dest=127.0.0.1:25000
+            environment (every timer of the program; CLI flags win where they exist, e.g. --fps):
+              OTT_ROUTING_PERIOD_MILLIS=500            routing: one recompute + advert round (also the RTT probe rate)
+              OTT_LIVENESS_TIMEOUT_MILLIS=2000         routing: neighbour silence before TIMEOUT
+              OTT_LIVENESS_SWEEP_MILLIS=100            routing: how often liveness deadlines are checked
+              OTT_LATENCY_EWMA_ALPHA=0.3               routing: weight of each RTT sample in the smoothed latency
+              OTT_LATENCY_LOW_THRESHOLD_MILLIS=25      routing: one-way latency at/below -> link cost 1
+              OTT_LATENCY_HIGH_THRESHOLD_MILLIS=100    routing: one-way latency at/above -> link cost 3
+              OTT_CONNECT_TIMEOUT_MILLIS=2000          net: how long one dial attempt may take
+              OTT_REDIAL_DELAY_MILLIS=1000             net: pause between attempts to reach/reconnect a neighbour
+              OTT_HANDSHAKE_TIMEOUT_MILLIS=5000        net: how long a peer may take to answer HELLO
+              OTT_GOODBYE_FLUSH_MILLIS=500             net: how long close() waits for GOODBYEs to leave
+              OTT_TREE_LOG_PERIOD_MILLIS=1000          node modes: how often the routing-tree snapshot is logged
+              OTT_FPS=10                              streaming: default frame rate (--fps wins)
             """;
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
             throw new IllegalArgumentException(HELP);
         }
+        OttConfig config = OttConfig.fromEnvironment();
+        System.err.println("[ott] config: " + config);
         switch (args[0]) {
-            case "server" -> runServer(parseFlags(args));
-            case "client" -> runClient(parseFlags(args));
+            case "server" -> runServer(parseFlags(args), config);
+            case "client" -> runClient(parseFlags(args), config);
             case "roles" -> runRoles(args);
-            default -> runNode(args);
+            default -> runNode(args, config);
         }
     }
 
@@ -150,7 +164,7 @@ public class Main {
      * listener only logs messages and the data listener only counts
      * datagrams per neighbour (totals printed on exit).</p>
      */
-    private static void runNode(String[] args) throws InterruptedException {
+    private static void runNode(String[] args, OttConfig config) throws InterruptedException {
         if (args.length != 2) {
             throw new IllegalArgumentException(HELP);
         }
@@ -163,7 +177,7 @@ public class Main {
             throw new RuntimeException(e);
         }
 
-        OverlayWiring overlay = OverlayWiring.start(selfId, scenario);
+        OverlayWiring overlay = OverlayWiring.start(selfId, scenario, config);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(selfId), "ott-shutdown"));
 
         // The messenger's threads are virtual (daemon) threads and do not keep
@@ -219,23 +233,26 @@ public class Main {
 
         /**
          * Purpose: build, start and log one node's overlay wiring.
+         *
+         * @param config every timer of this process (read from the env)
          */
-        static OverlayWiring start(int selfId, Scenario scenario) {
+        static OverlayWiring start(int selfId, Scenario scenario, OttConfig config) {
             RoutingTable routingTable = RoutingTable.from(scenario, selfId);
             System.out.println(routingTable);
 
             Topology topology = Topology.from(scenario);
             RealScheduler scheduler = new RealScheduler();
-            TcpControlMessenger messenger = new TcpControlMessenger(routingTable, scenario.port());
+            TcpControlMessenger messenger =
+                    new TcpControlMessenger(routingTable, scenario.port(), config.messenger());
             ControlMessengerOverlayTransport overlayTransport =
                     new ControlMessengerOverlayTransport(selfId, messenger);
-            RoutingNode node = new RoutingNode(selfId, topology, overlayTransport, scheduler);
+            RoutingNode node = new RoutingNode(selfId, topology, overlayTransport, scheduler, config.routing());
             overlayTransport.bind(node.liveness(), node.costs());
 
             // The demo's most important evidence: the per-server trees (parent
             // and children), logged when they change rather than every period.
             AtomicReference<String> lastTree = new AtomicReference<>("");
-            scheduler.scheduleAtFixedRate(1_000, () ->
+            scheduler.scheduleAtFixedRate(config.treeLogPeriodMillis(), () ->
                     logTreeIfChanged(selfId, node, topology, lastTree));
 
             // The data channel shares the scenario port (UDP) and asks the
@@ -341,9 +358,10 @@ public class Main {
      *
      * @param flags CLI flags: video, flow, fps, control, dest
      */
-    private static void runServer(Map<String, List<String>> flags) throws Exception {
+    private static void runServer(Map<String, List<String>> flags, OttConfig config) throws Exception {
         Map<String, Path> ownedFlows = ownedFlows(flags);
-        int fps = parsePositiveInt(singleValue(flags, "fps", String.valueOf(DEFAULT_FPS)), "fps");
+        int fps = parsePositiveInt(
+                singleValue(flags, "fps", String.valueOf(config.framesPerSecond())), "fps");
         long framePeriodMillis = 1000L / fps;
         String destination = singleValue(flags, "dest", null);
         OverlaySpec overlaySpec = OverlaySpec.from(flags);
@@ -353,7 +371,7 @@ public class Main {
         } else {
             int controlPort = parsePositiveInt(
                     singleValue(flags, "control", String.valueOf(DEFAULT_CONTROL_PORT)), "control");
-            runServerRequest(ownedFlows, controlPort, framePeriodMillis, overlaySpec);
+            runServerRequest(ownedFlows, controlPort, framePeriodMillis, overlaySpec, config);
         }
     }
 
@@ -367,9 +385,10 @@ public class Main {
      */
     private static void runServerRequest(Map<String, Path> ownedFlows, int controlPort,
                                          long framePeriodMillis,
-                                         OverlaySpec overlaySpec) throws Exception {
+                                         OverlaySpec overlaySpec, OttConfig config) throws Exception {
         if (overlaySpec != null) {
-            OverlayWiring overlay = OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario());
+            OverlayWiring overlay =
+                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config);
             Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
                     "ott-shutdown"));
             System.out.printf("server: joined the overlay as node %d (scenario port %d)%n",
@@ -444,7 +463,7 @@ public class Main {
      *
      * @param flags CLI flags: listen, server, want, flow
      */
-    private static void runClient(Map<String, List<String>> flags) throws Exception {
+    private static void runClient(Map<String, List<String>> flags, OttConfig config) throws Exception {
         int listenPort = parsePositiveInt(
                 singleValue(flags, "listen", String.valueOf(DEFAULT_LISTEN_PORT)), "listen");
         String serverAddress = singleValue(flags, "server", DEFAULT_SERVER_ADDRESS);
@@ -456,7 +475,8 @@ public class Main {
         // streaming role, so routes to the streamers are maintained for it
         // too (the data path stays direct until the M3 forwarding milestone).
         if (overlaySpec != null) {
-            OverlayWiring overlay = OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario());
+            OverlayWiring overlay =
+                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config);
             Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
                     "ott-shutdown"));
             System.out.printf("client: joined the overlay as node %d (scenario port %d)%n",

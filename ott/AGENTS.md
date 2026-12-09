@@ -46,7 +46,7 @@ The report and the live demo must show:
 
 | Path | Role |
 |------|------|
-| `src/main/java/dev/pl36/Main.java` | Single deployable program. `ott <node_id> <scenario.yaml>` builds and prints the local routing table; `ott roles <scenario.yaml>` prints one `id role ip_addr` line per node (sorted by id — the deploy script consumes it); `ott server [--video file]... [--flow id]... [--fps n] [--control port] [--dest host:port]` owns flows (id = video file name) and answers WANT_FLOW on the TCP control port, `--dest` being a test-only push override; `ott client [--listen port] [--server host:port] [--want flow]... [--flow flow]...` requests flows by name and logs every frame/gap (`--want` aliases `--flow`); server and client modes also accept `--node-id <id> --scenario <file>` (both or neither) to join the routing overlay as that scenario node — servers anchor their own trees, clients join as leaves, streaming stays direct until the M3 forwarding milestone. Streaming defaults (control 127.0.0.1:25001, push dest 127.0.0.1:25000, `resorces/movie.Mjpeg`, flow `movie.Mjpeg`, 10 fps, listen 25000) are hardcoded and overridable by flags. |
+| `src/main/java/dev/pl36/Main.java` | Single deployable program. `ott <node_id> <scenario.yaml>` builds and prints the local routing table; `ott roles <scenario.yaml>` prints one `id role ip_addr` line per node (sorted by id — the deploy script consumes it); `ott server [--video file]... [--flow id]... [--fps n] [--control port] [--dest host:port]` owns flows (id = video file name) and answers WANT_FLOW on the TCP control port, `--dest` being a test-only push override; `ott client [--listen port] [--server host:port] [--want flow]... [--flow flow]...` requests flows by name and logs every frame/gap (`--want` aliases `--flow`); server and client modes also accept `--node-id <id> --scenario <file>` (both or neither) to join the routing overlay as that scenario node — servers anchor their own trees, clients join as leaves, streaming stays direct until the M3 forwarding milestone. Streaming defaults (control 127.0.0.1:25001, push dest 127.0.0.1:25000, `resorces/movie.Mjpeg`, flow `movie.Mjpeg`, 10 fps, listen 25000) are overridable by flags. Every timer of the program is additionally configurable through `OTT_*` env vars, read once at startup by `OttConfig` (composition of `routing/RoutingConfig` and `net/MessengerConfig`; startup prints the effective config to stderr) and documented in the CLI help (`ott` with no arguments); the defaults ship in the root `docker-compose.yml`. |
 | `src/main/java/dev/pl36/FlowDispatcher.java` | Placeholder per-flow dispatcher of a server node (until the routing workstream's real FlowTable lands): keeps one `FlowEntry` per flow, resolves WANT_FLOW to `Origin = LOCAL` with plural Destinations, dedups by messageId, and runs one `StreamSource` per flow over the shared `DataChannel`. |
 | `src/main/java/dev/pl36/scenario/` | `Scenario`, `ScenarioParser`, `Node` (with `NodeRole role`: `server`/`client`/`relay`, lowercase-only, omitted = `relay`), `Neighbor`, `InvalidScenarioException`, `ParseScenarioDemo`. Strict YAML parsing and validation (missing keys rejected via per-property `required = true`). |
 | `src/main/java/dev/pl36/routing/RoutingTable.java` | Per-process view: the local node plus its direct neighbours. |
@@ -58,6 +58,7 @@ The report and the live demo must show:
 | `resorces/cenario1-localhost.yaml` … `cenario3-localhost.yaml` | Same scenarios on one host: node id x → `127.0.0.(x+1)/8`, overlay port 5000/5001/5002, roles inherited; driven by the deploy script. |
 | `scripts/localhost-demo.sh` | Deploy script for one laptop: `up/start/down/stop/kill/status/roles/logs` per scenario, roles read from the YAML via `ott roles`; run dir `/tmp/ott-localhost/<n>/`. Every node joins the routing overlay: relays in node mode, servers/clients via `--node-id <id> --scenario <yaml>` (servers anchor their trees, clients join as leaves; HELLO/GOODBYE, redial, change-driven tree logs); `stop` is graceful, `kill` abrupt; every start pre-checks its port (clear error naming the holder instead of a BindException) and every `down` also sweeps orphaned node processes of this checkout that no pid file records. Header of the script documents the port scheme; the 8-case runbook lives in `context/scenarios.md`. |
 | `scripts/demo.sh` | Paced tour of the transport work: acts 1-7 (baseline, mid-stream join, abrupt leave, two servers, server failure, overlay churn, wrap-up), selectable by number, all state changes through localhost-demo.sh. Default mode prints each stage's curated evidence (the nodes' own log lines) in one stream; `--panes kitty` shows it as kitty splits, `--panes tmux` as a tmux session. Enter advances, r repeats the current act (cold restart), q tears everything down. |
+| `scripts/ott.sh` | The `ott` launcher behind the alias: resolves the checkout from its own location (so a copy deployed into the CORE container at `/volume/tp2/ott` works the same), requires an existing `target/classes`, builds the dependency-classpath file on demand (`CLASSPATH_FILE`, default `target/ott-cp.txt`), then `exec`s `java dev.pl36.Main` from the checkout dir. The alias lives in the host `~/.bashrc` and, guarded on the deployment copy existing, in the repo `./.bashrc` mounted into the container. |
 | `resorces/movie.Mjpeg`, `resorces/movie2.Mjpeg` … `movie4.Mjpeg` | Test videos copied from `docs/ProgEx/` (500 MJPEG frames each); the 2-servers x 2-streams demo uses 4 distinct flow ids. |
 | `pom.xml` | Java 21, Jackson YAML, no wrapper and no shade/exec plugin. |
 
@@ -71,6 +72,14 @@ There is no Maven wrapper (`mvnw`) and `.mvn/` is empty. Build on the host:
 ```sh
 cd ott
 mvn package
+```
+
+The `ott` alias (installed in `~/.bashrc` on the dev machine; `scripts/ott.sh`
+behind it) launches the program without the classpath incantation:
+
+```sh
+ott roles resorces/cenario1.yaml    # anywhere in the shell
+ott server --video resorces/movie.Mjpeg
 ```
 
 The produced JAR has no dependencies bundled. Run one process per overlay node

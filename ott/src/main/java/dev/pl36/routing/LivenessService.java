@@ -35,6 +35,9 @@ public final class LivenessService implements NeighbourLiveness {
     /** Default silence before a silent neighbour is declared dead. */
     public static final long DEFAULT_TIMEOUT_MILLIS = 2_000;
 
+    /** Default deadline-sweep period: a TIMEOUT is found within one sweep of crossing it. */
+    public static final long DEFAULT_SWEEP_PERIOD_MILLIS = 100;
+
     private final Set<Integer> declaredNeighbours;
     private final long timeoutMillis;
     private final Scheduler scheduler;
@@ -47,7 +50,7 @@ public final class LivenessService implements NeighbourLiveness {
      * sweep.
      */
     public LivenessService(Set<Integer> declaredNeighbours, Scheduler scheduler) {
-        this(declaredNeighbours, DEFAULT_TIMEOUT_MILLIS, 100, scheduler);
+        this(declaredNeighbours, DEFAULT_TIMEOUT_MILLIS, DEFAULT_SWEEP_PERIOD_MILLIS, scheduler);
     }
 
     /**

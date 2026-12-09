@@ -88,6 +88,9 @@ public final class TcpControlMessenger implements ControlMessenger {
     /** How long close() waits, in total, for the GOODBYEs to leave before closing the sockets. */
     static final long GOODBYE_FLUSH_MILLIS = 500;
 
+    /** This messenger's timers, defaulted from the constants above (see {@link MessengerConfig}). */
+    private final MessengerConfig config;
+
     private final RoutingTable table;
     private final int port;
     private volatile ControlMessengerListener listener;
@@ -105,15 +108,28 @@ public final class TcpControlMessenger implements ControlMessenger {
     private final Object eventLock = new Object();
 
     /**
-     * Purpose: create the messenger of the node {@code table.self()}.
+     * Purpose: create the messenger of the node {@code table.self()} with
+     * the default timers.
      *
      * @param table the local view of the scenario: this node and its direct
      *              neighbours
      * @param port  the TCP port shared by every node of the scenario
      */
     public TcpControlMessenger(RoutingTable table, int port) {
+        this(table, port, MessengerConfig.DEFAULTS);
+    }
+
+    /**
+     * Purpose: create the messenger of the node {@code table.self()} with
+     * explicitly given timers (the composition root reads the
+     * {@code OTT_*} environment into a {@link MessengerConfig}).
+     *
+     * @param config the four connection-lifecycle timers
+     */
+    public TcpControlMessenger(RoutingTable table, int port, MessengerConfig config) {
         this.table = Objects.requireNonNull(table, "table");
         this.port = port;
+        this.config = Objects.requireNonNull(config, "config");
     }
 
     // ------------------------------------------------------------------
@@ -295,12 +311,12 @@ public final class TcpControlMessenger implements ControlMessenger {
                 // Bind our side to our own scenario address, so the peer sees
                 // the address declared in the YAML as the source.
                 socket.bind(new InetSocketAddress(table.self().address(), 0));
-                socket.connect(remote, CONNECT_TIMEOUT_MILLIS);
+                socket.connect(remote, (int) config.connectTimeoutMillis());
             } catch (IOException unreachable) {
                 closeQuietly(socket);
                 if (!reportedWaiting) {
                     log("neighbour " + neighbour.id() + " at " + remote
-                            + " not reachable yet, retrying every " + REDIAL_DELAY_MILLIS + " ms");
+                            + " not reachable yet, retrying every " + config.redialDelayMillis() + " ms");
                     reportedWaiting = true;
                 }
                 sleepBeforeRedial();
@@ -323,7 +339,7 @@ public final class TcpControlMessenger implements ControlMessenger {
      */
     private void sleepBeforeRedial() {
         try {
-            Thread.sleep(REDIAL_DELAY_MILLIS);
+            Thread.sleep(config.redialDelayMillis());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
@@ -346,7 +362,7 @@ public final class TcpControlMessenger implements ControlMessenger {
      */
     private boolean handshakeAsDialer(Socket socket, int expectedId) {
         try {
-            socket.setSoTimeout(HANDSHAKE_TIMEOUT_MILLIS);
+            socket.setSoTimeout((int) config.handshakeTimeoutMillis());
             writeFrame(socket.getOutputStream(), hello());
             ControlMessage reply = readFrame(new DataInputStream(socket.getInputStream()));
             int peerId = helloSender(reply);
@@ -372,7 +388,7 @@ public final class TcpControlMessenger implements ControlMessenger {
      */
     private int handshakeAsAcceptor(Socket socket) {
         try {
-            socket.setSoTimeout(HANDSHAKE_TIMEOUT_MILLIS);
+            socket.setSoTimeout((int) config.handshakeTimeoutMillis());
             ControlMessage first = readFrame(new DataInputStream(socket.getInputStream()));
             int peerId = helloSender(first);
             if (!table.neighbours().containsKey(peerId)) {
@@ -655,7 +671,7 @@ public final class TcpControlMessenger implements ControlMessenger {
      *
      * <p>Stops accepting and dialing, fires {@code onNeighborDown} locally
      * for every live neighbour, queues a GOODBYE on every connection, waits
-     * up to {@link #GOODBYE_FLUSH_MILLIS} in total for the writers to send
+     * up to the configured goodbye flush in total for the writers to send
      * them, then closes every socket. Peers log a clean leave and fire their
      * own {@code onNeighborDown}; a peer that misses the GOODBYE still sees
      * the EOF.</p>
@@ -681,7 +697,7 @@ public final class TcpControlMessenger implements ControlMessenger {
         }
         // Outside the lock: give the writers a moment to put the GOODBYEs on
         // the wire, then close. One shared deadline, not one per neighbour.
-        long deadline = System.nanoTime() + GOODBYE_FLUSH_MILLIS * 1_000_000;
+        long deadline = System.nanoTime() + config.goodbyeFlushMillis() * 1_000_000;
         for (Connection connection : leaving) {
             connection.awaitFlushThenClose(deadline);
         }
