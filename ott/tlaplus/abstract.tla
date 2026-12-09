@@ -5,23 +5,31 @@ EXTENDS TLC, Naturals, FiniteSets, Sequences
 Num grafo não direcionado existem dois tipos de nós: preto e cinzento.
 Os pesos das arestas são conhecidos.
 O objetivo do algoritmo é que cada nó consiga determinar o caminho mais curto até um nó preto.
+Os nós pretos inundam o grafo periodicamente; nós podem morrer e os pesos
+das arestas podem mudar.
 
 Este módulo tem duas camadas:
   1. A camada matemática (constantes + definições): descreve o grafo e o que
      significa "caminho mais curto até um nó preto" (o oráculo BestPaths).
-  2. O contrato (variáveis + invariantes): o que o algoritmo tem de garantir.
+  2. O contrato (variáveis + propriedade alvo): o que o algoritmo tem de
+     garantir.
 
 O algoritmo em si (Init/Next) será escrito por cima disto — ver TODO no fim.
 
-Forward-compatibility para os refinamentos futuros (self-stabilization):
-  - NodeIDs, BlackNodes e Edges são CONSTANTES declaradas e o ficheiro .cfg
-    liga-as a definições com "<-" (o parser do .cfg não aceita records
-    como valores). Para outra instância, basta um .cfg que ligue as
-    constantes a outras definições.
+Mecanismo pretendido (alinhado com os requisitos do TP2 e com as notas do
+professor sobre a periodicidade do flood):
+  - Os nós pretos inundam o grafo periodicamente. Em cada ronda cada nó
+    RECALCULA a partir da informação ATUAL dos vizinhos (não guarda o
+    "melhor de sempre"), para que as distâncias possam piorar de volta à
+    verdade quando um nó preto morre ou um peso muda.
+  - Falhas a tolerar: morte de nós (a cor "branca" do refinamento será a
+    variável alive) e mudanças de pesos/latências (variável weights).
+  - Propriedade alvo: convergência condicional — ver TODO no fim.
+  - NodeIDs/BlackNodes/Edges são CONSTANTES declaradas ligadas no .cfg a
+    definições com "<-" (o parser do .cfg não aceita records como valores);
+    outra instância = outro .cfg.
   - MinDist devolve Infinity quando não há caminho (nó inalcançável) —
-    prepara a cor "branca" (nós mortos) do refinamento.
-  - Pesos dinâmicos e nós mortos serão VARIÁVEIS dos módulos de refinamento;
-    esta camada matemática será reutilizada por eles.
+    é isso que acontece quando um nó preto morre.
 *)
 
 \* ---------------- Static graph (constants: never change during a run) ----
@@ -114,43 +122,39 @@ BestPaths(v) == { s \in PathsToBlack(v) : PathW(s) = MinDist(v) }
 
 \* ---------------- Mutable state (variables) -------------------------------
 
-\* paths[n]     : the path node n currently believes is its best path to a
-\*               black node; <<>> means "nothing yet".
-\* nodeState[n] : "waiting" while n is still searching, "finished" once n has
-\*                locked its answer in.
-VARIABLES paths, nodeState
+\* paths[n] : the path node n currently believes is its best path to a black
+\*            node; <<>> means "no path known (yet)".
+\* (dist, alive and weights join here when the algorithm is written.)
+VARIABLES paths
 
-NodeStates == { "waiting", "finished" }
 PathValues == Seqs \union { << >> }
 
-TypeOK ==
-  /\ paths \in [ NodeIDs -> PathValues ]
-  /\ nodeState \in [ NodeIDs -> NodeStates ]
+TypeOK == paths \in [ NodeIDs -> PathValues ]
 
-\* ---------------- The contract (invariants) -------------------------------
+\* ---------------- The contract --------------------------------------------
 
-\* Every finished node has a genuinely shortest path.
-\* This must hold in EVERY state of every behaviour, not only at the end:
-\* a node may never lock in a wrong answer, not even temporarily.
-\* (In this static instance every node can reach a black node; refinements
-\* with dead nodes must quantify over alive nodes only.)
+\* The goal state: every node holds a genuinely shortest path to a black
+\* node. In a periodic system this is NOT an invariant — it is the state
+\* the system must REACH after faults, and keep while faults stay away.
+\* (Once `alive` exists, quantify over alive nodes only.)
 Correct == \A n \in NodeIDs : paths[n] \in BestPaths(n)
 
-\* The algorithm has ended: nobody is still searching.
-Terminated == \A n \in NodeIDs : nodeState[n] = "finished"
-
-\* Safety contract: types are respected AND once everything is finished the
-\* answer is correct. (Terminated => Correct cannot be "finished" demanded
-\* unconditionally: an invariant must also hold in the initial state.)
-Invariant ==
-  /\ TypeOK
-  /\ (Terminated => Correct)
-
-\* TODO (algorithm workstream): define Init and Next, e.g.
-\*   Init: black nodes start paths[n] = <<n>>, nodeState[n] = "finished";
-\*         grey nodes start paths[n] = <<>>, nodeState[n] = "waiting".
-\*   Next: a grey node n with a neighbour m such that
-\*         dist[m] + EdgeW(n, m) < dist[n]  adopts  <<n>> \o paths[m].
-\*   (this needs a dist variable, added when writing the algorithm)
+\* TODO (algorithm workstream): periodic flood + faults. Add variables
+\*   dist    : believed distance of each node (Nat \union {Infinity})
+\*   alive   : [NodeIDs -> BOOLEAN] — FALSE is the "white"/dead node
+\*   weights : current edge weights
+\* and actions
+\*   Flood(n)       : grey node n RECOMPUTES dist[n] and paths[n] from the
+\*                    CURRENT info of its alive neighbours (full recompute,
+\*                    not improvement-only); a black node re-derives
+\*                    dist[n] = 0 and paths[n] = <<n>>.
+\*   KillNode(n)    : fault, alive'[n] = FALSE
+\*   ChangeWeight(e): fault, weights' updated
+\* Claim to check once they exist (conditional convergence):
+\*   NoFault  == /\ alive' = alive /\ weights' = weights
+\*   Property == (<>[] NoFault) => (<>[] Correct)
+\* Notes: there is no "finished" state — a periodic system never finishes,
+\* it is silent between rounds; and no sequence numbers — every round
+\* recomputes from scratch, so stale state cannot survive a round.
 
 ====
