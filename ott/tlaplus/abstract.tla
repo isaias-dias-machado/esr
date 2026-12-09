@@ -12,31 +12,34 @@ Este módulo tem duas camadas:
   2. O contrato (variáveis + invariantes): o que o algoritmo tem de garantir.
 
 O algoritmo em si (Init/Next) será escrito por cima disto — ver TODO no fim.
+
+Forward-compatibility para os refinamentos futuros (self-stabilization):
+  - NodeIDs, BlackNodes e Edges são CONSTANTES declaradas e o ficheiro .cfg
+    liga-as a definições com "<-" (o parser do .cfg não aceita records
+    como valores). Para outra instância, basta um .cfg que ligue as
+    constantes a outras definições.
+  - MinDist devolve Infinity quando não há caminho (nó inalcançável) —
+    prepara a cor "branca" (nós mortos) do refinamento.
+  - Pesos dinâmicos e nós mortos serão VARIÁVEIS dos módulos de refinamento;
+    esta camada matemática será reutilizada por eles.
 *)
 
 \* ---------------- Static graph (constants: never change during a run) ----
 
-NodeIDs == { 1, 2, 3, 4, 5, 6 }
-BlackNodes == { 1, 6 }
-WeightRange == { 1, 2, 3 }
+CONSTANTS
+    \* Ids of all nodes; ids of the black (streamer) nodes; the weighted
+    \* edges (shape: EdgeType below). The .cfg binds them to one of the
+    \* instance definitions (NodeIDs6 / Edges6 here, or a smaller one).
+    NodeIDs,
+    BlackNodes,
+    Edges
 
-\* One node is a RECORD (not a set): node.id and node.color exist.
-NodeType == [ id: NodeIDs, color: { "black", "grey" } ]
+\* --- The 6-node default instance (what abstract.cfg binds the constants
+\* --- to). The refinements will define smaller instances the same way.
 
-Nodes ==
-  { [ id |-> 1, color |-> "black" ],
-    [ id |-> 2, color |-> "grey" ],
-    [ id |-> 3, color |-> "grey" ],
-    [ id |-> 4, color |-> "grey" ],
-    [ id |-> 5, color |-> "grey" ],
-    [ id |-> 6, color |-> "black" ] }
-
-\* Sanity check on the constants: the black ids match the black nodes.
-ColorsAgreeWithBlackNodes == \A n \in Nodes : (n.color = "black") <=> (n.id \in BlackNodes)
-
-EdgeType == [ from: NodeIDs, to: NodeIDs, w: WeightRange ]
-
-Edges ==
+NodeIDs6 == { 1, 2, 3, 4, 5, 6 }
+BlackNodes6 == { 1, 6 }
+Edges6 ==
   { [ from |-> 1, to |-> 2, w |-> 1 ],
     [ from |-> 2, to |-> 3, w |-> 1 ],
     [ from |-> 2, to |-> 4, w |-> 1 ],
@@ -45,6 +48,21 @@ Edges ==
     [ from |-> 4, to |-> 5, w |-> 1 ],
     [ from |-> 5, to |-> 6, w |-> 1 ] }
 
+WeightRange == { 1, 2, 3 }
+
+\* Shape of one edge record, for documentation of the Edges constant.
+EdgeType == [ from: NodeIDs, to: NodeIDs, w: WeightRange ]
+
+\* The constants must be well-formed for the definitions below to make sense.
+ASSUME /\ BlackNodes \subseteq NodeIDs
+       /\ \A e \in Edges : /\ { e.from, e.to } \subseteq NodeIDs
+                           /\ e.from # e.to
+                           /\ e.w \in WeightRange
+
+\* Role of a node, derived from the constants: black = streamer, grey = relay.
+\* (Identity is static; being alive/dead will be a variable in refinements.)
+Color(n) == IF n \in BlackNodes THEN "black" ELSE "grey"
+
 \* TRUE iff some edge connects a and b (edges are treated as undirected).
 IsEdge(a, b) == \E e \in Edges : { a, b } = { e.from, e.to }
 
@@ -52,6 +70,11 @@ IsEdge(a, b) == \E e \in Edges : { a, b } = { e.from, e.to }
 \* Only call it when IsEdge(a, b): otherwise CHOOSE has no candidate and this
 \* has no value.
 EdgeW(a, b) == LET e == CHOOSE e \in Edges : { a, b } = { e.from, e.to } IN e.w
+
+\* Sentinel meaning "no path exists". Must exceed every real path weight:
+\* a simple path has at most MaxLen - 1 edges of weight at most 3, and
+\* 1000 is comfortably above that.
+Infinity == 1000
 
 \* ------------- Shortest-path definitions (the "oracle") -------------------
 
@@ -76,14 +99,17 @@ PathsToBlack(v) == { s \in Seqs : /\ IsPath(s)
                                 /\ s[1] = v
                                 /\ s[Len(s)] \in BlackNodes }
 
-\* Minimum weight over all paths from v to a black node.
-\* (Only meaningful while PathsToBlack(v) is non-empty; CHOOSE over an empty
-\* set has no value.)
+\* Minimum weight over all paths from v to a black node,
+\* or Infinity when v cannot reach any black node (e.g. a dead streamer
+\* in the refinement).
 MinDist(v) ==
-  LET W == { PathW(s) : s \in PathsToBlack(v) }
-  IN CHOOSE w \in W : \A x \in W : w <= x
+  IF PathsToBlack(v) = {}
+    THEN Infinity
+    ELSE LET W == { PathW(s) : s \in PathsToBlack(v) }
+         IN CHOOSE w \in W : \A x \in W : w <= x
 
-\* The set of shortest paths from v to a black node.
+\* The set of shortest paths from v to a black node; empty when v is
+\* unreachable from every black node.
 BestPaths(v) == { s \in PathsToBlack(v) : PathW(s) = MinDist(v) }
 
 \* ---------------- Mutable state (variables) -------------------------------
@@ -106,6 +132,8 @@ TypeOK ==
 \* Every finished node has a genuinely shortest path.
 \* This must hold in EVERY state of every behaviour, not only at the end:
 \* a node may never lock in a wrong answer, not even temporarily.
+\* (In this static instance every node can reach a black node; refinements
+\* with dead nodes must quantify over alive nodes only.)
 Correct == \A n \in NodeIDs : paths[n] \in BestPaths(n)
 
 \* The algorithm has ended: nobody is still searching.
