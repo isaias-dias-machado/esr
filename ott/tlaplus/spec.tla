@@ -1,4 +1,4 @@
----- MODULE abstract ----
+---- MODULE spec ----
 EXTENDS TLC, Naturals, FiniteSets, Sequences
 
 
@@ -14,6 +14,15 @@ Este módulo tem duas camadas:
      significa "caminho mais curto até um nó preto" (o oráculo BestPaths).
   2. O contrato e o algoritmo (variáveis + flood/falhas + propriedade):
      o que o algoritmo faz e o que tem de garantir.
+
+Estrutura dos ficheiros TLA+:
+  - spec.tla (este módulo): a especificação genérica, parametrizada por
+    CONSTANTES — não contém nenhuma instância concreta.
+  - MC_3nodes.tla, MC_4nodes.tla, MC_6nodes_safety_only.tla: instâncias
+    para o TLC (uma por módulo). Cada <modulo>.cfg liga as CONSTANTES às
+    definições da instância com "<-" (o parser do .cfg não aceita records
+    como valores) e escolhe o que verificar: safety + property, ou só
+    safety quando a propriedade é demasiado lenta (6 nós).
 
 O algoritmo (flood + falhas, Init/Next/Spec) está no fim do módulo.
 
@@ -35,17 +44,16 @@ professor sobre a periodicidade do flood):
   - Propriedade alvo: Property == <>[] PostCondition — os orçamentos
     tornam "as falhas param" automático, logo a convergência é
     incondicional.
-  - NodeIDs/BlackNodes/Edges são CONSTANTES declaradas ligadas no .cfg a
-    definições com "<-" (o parser do .cfg não aceita records como valores);
-    outra instância = outro .cfg.
+  - NodeIDs/BlackNodes/Edges são CONSTANTES declaradas; cada .cfg as liga
+    às definições da instância com "<-" (ver acima).
   - MinDist devolve Infinity quando não há caminho (nó inalcançável) —
     é isso que acontece quando um nó preto morre.
 *)
 \* ---------------- Static graph (constants: never change during a run) ----
 CONSTANTS
     \* Ids of all nodes; ids of the black (streamer) nodes; the weighted
-    \* edges (shape: EdgeType below). The .cfg binds them to one of the
-    \* instance definitions (NodeIDs6 / Edges6 here, or a smaller one).
+    \* edges (shape: EdgeType below). Bound by each MC_<instance>.cfg to
+    \* that instance's definitions.
     NodeIDs,
          BlackNodes,
          Edges,
@@ -54,28 +62,6 @@ CONSTANTS
     \* (weight jumps to MaxWeight) spend edgeFaults.
          MaxNodeFaults,
          MaxEdgeFaults
-
-
-\* --- The 6-node default instance (what abstract.cfg binds the constants
-\* --- to).
-NodeIDs6 == { 1, 2, 3, 4, 5, 6 }
-BlackNodes6 == { 1, 6 }
-Edges6 ==
-  { [ from |-> 1, to |-> 2, w |-> 1 ],
-    [ from |-> 2, to |-> 3, w |-> 1 ],
-    [ from |-> 2, to |-> 4, w |-> 1 ],
-    [ from |-> 3, to |-> 4, w |-> 1 ],
-    [ from |-> 3, to |-> 5, w |-> 1 ],
-    [ from |-> 4, to |-> 5, w |-> 1 ],
-    [ from |-> 5, to |-> 6, w |-> 1 ] }
-
-\* --- A 3-node line instance, for the convergence property check (the
-\* --- liveness state space is smaller there).
-NodeIDs3 == { 1, 2, 3 }
-BlackNodes3 == { 3 }
-Edges3 ==
-  { [ from |-> 1, to |-> 2, w |-> 1 ],
-    [ from |-> 2, to |-> 3, w |-> 1 ] }
 
 WeightRange == { 1, 2, 3 }
 
