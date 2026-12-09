@@ -15,8 +15,10 @@ professor sobre a periodicidade do flood):
     RECALCULA a partir da informação ATUAL dos vizinhos (não guarda o
     "melhor de sempre"), para que as distâncias possam piorar de volta à
     verdade quando um nó preto morre ou um peso muda.
-  - Falhas a tolerar: morte de nós (a cor "branca" é a variável alive) e
-    mudanças de pesos/latências (variável weights).
+  - Falhas a tolerar: morte de nós (a cor "branca" é a variável alive),
+    regresso/junção de nós (JoinNode) e mudanças de pesos/latências.
+    Para o TLC as falhas são limitadas por um orçamento: MaxFaults é o
+    número máximo de falhas por comportamento, gasto pela variável faults.
   - O oráculo (BestPaths/MinDist) avalia contra os valores ATUAIS de alive
     e weights: o oráculo partilha o modelo de falhas, senão nenhuma rota
     real conseguida satisfazê-lo.
@@ -34,7 +36,10 @@ CONSTANTS
     \* instance definitions (NodeIDs6 / Edges6 here, or a smaller one).
     NodeIDs,
          BlackNodes,
-         Edges
+         Edges,
+    \* Fault budget per behaviour (verification bound, not system state):
+    \* every fault action spends one unit of the variable `faults`.
+         MaxFaults
 
 
 \* --- The 6-node default instance (what abstract.cfg binds the constants
@@ -60,6 +65,7 @@ ASSUME /\ BlackNodes \subseteq NodeIDs
        /\ \A e \in Edges: /\ { e.from, e.to } \subseteq NodeIDs
                           /\ e.from # e.to
                           /\ e.w \in WeightRange
+       /\ MaxFaults \in Nat
 
 Color(n) == IF n \in BlackNodes THEN "black" ELSE "grey"
 
@@ -73,7 +79,11 @@ EdgeSet == { { e.from, e.to } : e \in Edges }
 \* paths[n]   : the path node n currently believes best; <<>> = "none yet".
 \* alive[n]   : FALSE is the "white"/dead node (cannot forward or receive).
 \* weights[e] : CURRENT weight of undirected edge e \in EdgeSet.
-VARIABLES paths, alive, weights
+\* faults     : remaining fault budget. A MODELING ARTIFACT for TLC: it
+\*              bounds the adversary (faults provably stop once spent, so
+\*              the convergence claim needs no "faults eventually stop"
+\*              antecedent); it is NOT part of the real system state.
+VARIABLES paths, alive, weights, faults
 
 \* Sentinel meaning "no path exists". Must exceed every real path weight:
 \* a simple path has at most MaxLen - 1 edges of weight at most 3, and
@@ -125,6 +135,7 @@ TypeOK ==
   /\ paths \in [NodeIDs -> PathValues]
   /\ alive \in [NodeIDs -> BOOLEAN]
   /\ weights \in [EdgeSet -> WeightRange]
+  /\ faults \in 0 .. MaxFaults
 
 
 \* ---------------- The contract --------------------------------------------
@@ -144,19 +155,36 @@ PostCondition ==
 
 \* TODO (algorithm workstream): periodic flood + faults. Add the variable
 \*   dist : believed distance of each node (Nat \union {Infinity})
-\* and the actions
-\*   Flood(n)       : grey node n RECOMPUTES dist[n] and paths[n] from the
-\*                    CURRENT info of its alive neighbours (full recompute,
-\*                    not improvement-only); a black node re-derives
-\*                    dist[n] = 0 and paths[n] = <<n>>.
-\*   KillNode(n)    : fault, alive'[n] = FALSE (clearing the node's own
-\*                    paths[n]/dist[n] entry is optional but tidy)
-\*   ChangeWeight(e): fault, weights' = [weights EXCEPT ![e] = newW] for
-\*                    some e \in EdgeSet, newW \in WeightRange
-\* Claim to check once they exist (conditional convergence):
-\*   NoFault  == /\ alive' = alive /\ weights' = weights
-\*   Property == (<>[] NoFault) => (<>[] PostCondition)
-\* Notes: there is no "finished" state — a periodic system never finishes,
-\* it is silent between rounds; and no sequence numbers — every round
-\* recomputes from scratch, so stale state cannot survive a round.
+\* and the actions:
+\*   Flood(n) : node n RECOMPUTES from the CURRENT info of its alive
+\*              neighbours — REPLACEMENT, never improvement-only
+\*              (min(old, new) keeps stale-good values alive: the classic
+\*              count-to-infinity). A candidate is a one-hop extension
+\*              s == <<n>> \o paths[m] of an alive neighbour m, and is
+\*              VALID only if s is a usable simple path ending at an
+\*              alive black node (IsPath(s) /\ UsablePath(s)). Take the
+\*              min-weight valid candidate; if there is NONE, take
+\*              dist[n] = Infinity and paths[n] = <<>>. A black node just
+\*              re-derives dist[n] = 0 and paths[n] = <<n>>.
+\*              Saturation: Infinity + w = Infinity.
+\*   KillNode(n)     : fault (alive[n] /\ faults > 0): alive'[n] = FALSE,
+\*                     faults' = faults - 1; clearing the node's own
+\*                     entry is optional but tidy.
+\*   JoinNode(n)     : fault (~alive[n] /\ faults > 0): alive'[n] = TRUE,
+\*                     faults' = faults - 1, and a FRESH local state —
+\*                     a crashed process loses memory: paths'[n] = <<>>,
+\*                     dist'[n] = Infinity. Immediate, no k-round delay
+\*                     (the delay is an implementation narrative, not a
+\*                     correctness concern).
+\*   ChangeWeight(e) : fault (faults > 0): weights' =
+\*                     [weights EXCEPT ![e] = newW], faults' = faults - 1,
+\*                     for e \in EdgeSet, newW \in WeightRange.
+\* Fairness: WF on Flood(n) for every n — fault actions NEVER get
+\* fairness (the adversary is bounded, not fair).
+\* Claim once Init/Next exist: the budget makes "faults stop" automatic,
+\* so the conditional property collapses to
+\*   Property == <>[] PostCondition
+\* Notes: there is no "finished" state — a periodic system is silent
+\* between rounds; no sequence numbers — every round recomputes from
+\* scratch, so stale state cannot survive a round.
 ====
