@@ -89,7 +89,7 @@ public final class RoutingNode {
      * are already up (the later starter wires both directions), install
      * the anchors, start the periodic LearnPath.
      */
-    public void start() {
+    public synchronized void start() {
         running = true;
         transport.register(selfId, this::onMessage);
         for (int neighbour : topology.neighboursOf(selfId)) {
@@ -105,7 +105,7 @@ public final class RoutingNode {
      * Purpose: abrupt death (the spec's KillNode): stop everything, say
      * nothing — neighbours time it out.
      */
-    public void crash() {
+    public synchronized void crash() {
         running = false;
         if (tickHandle != null) {
             tickHandle.cancel();
@@ -117,7 +117,7 @@ public final class RoutingNode {
      * Purpose: graceful stop: GOODBYE to every alive neighbour (instant
      * detection for them), then the same silence as crash.
      */
-    public void stopGracefully() {
+    public synchronized void stopGracefully() {
         for (int neighbour : liveness.aliveNeighbours()) {
             transport.goodbye(selfId, neighbour);
         }
@@ -128,7 +128,7 @@ public final class RoutingNode {
      * Purpose: the recompute-and-replace step for every known server —
      * the spec's LearnPath applied per (node, server).
      */
-    private void recomputeAndInstall() {
+    private synchronized void recomputeAndInstall() {
         for (int server : knownServers) {
             RouteComputer.compute(selfId, server, topology, liveness, costs, adverts)
                     .ifPresentOrElse(
@@ -141,7 +141,7 @@ public final class RoutingNode {
         }
     }
 
-    private void periodicTick() {
+    private synchronized void periodicTick() {
         recomputeAndInstall();
         sendAdverts();
     }
@@ -162,7 +162,7 @@ public final class RoutingNode {
         }
     }
 
-    private void onMessage(int fromNodeId, Object message) {
+    private synchronized void onMessage(int fromNodeId, Object message) {
         if (!running) {
             return;
         }
@@ -209,7 +209,7 @@ public final class RoutingNode {
      * path's second node is us). This is the FlowEntry Destinations set:
      * where stream data for that server must be replicated.
      */
-    public Set<Integer> destinationsFor(int serverId) {
+    public synchronized Set<Integer> destinationsFor(int serverId) {
         Set<Integer> children = new HashSet<>();
         for (int neighbour : liveness.aliveNeighbours()) {
             adverts.advert(neighbour, serverId)

@@ -77,7 +77,7 @@ public final class LivenessService implements NeighbourLiveness {
      * Purpose: any message from a neighbour — KEEPALIVE, advert, HELLO —
      * refreshes its liveness (the periodic message IS the heartbeat).
      */
-    public void noteHeard(int neighbourId) {
+    public synchronized void noteHeard(int neighbourId) {
         if (!declaredNeighbours.contains(neighbourId)) {
             return;
         }
@@ -94,14 +94,14 @@ public final class LivenessService implements NeighbourLiveness {
      * Purpose: graceful leave — the neighbour said GOODBYE, so down is
      * instant (no timeout wait).
      */
-    public void noteGoodbye(int neighbourId) {
+    public synchronized void noteGoodbye(int neighbourId) {
         markDown(neighbourId, NeighbourListener.Reason.GOODBYE);
     }
 
     /**
      * Purpose: the transport connection broke — down is instant.
      */
-    public void noteConnectionLost(int neighbourId) {
+    public synchronized void noteConnectionLost(int neighbourId) {
         markDown(neighbourId, NeighbourListener.Reason.CONNECTION_LOST);
     }
 
@@ -117,7 +117,7 @@ public final class LivenessService implements NeighbourLiveness {
         }
     }
 
-    private void sweep() {
+    private synchronized void sweep() {
         long now = scheduler.nowMillis();
         for (int neighbourId : List.copyOf(aliveNeighboursState)) {
             if (now - lastHeardMillis.get(neighbourId) >= timeoutMillis) {
@@ -127,17 +127,17 @@ public final class LivenessService implements NeighbourLiveness {
     }
 
     @Override
-    public boolean isAlive(int neighbourId) {
+    public synchronized boolean isAlive(int neighbourId) {
         return aliveNeighboursState.contains(neighbourId);
     }
 
     @Override
-    public long lastHeardFromMillis(int neighbourId) {
+    public synchronized long lastHeardFromMillis(int neighbourId) {
         return lastHeardMillis.getOrDefault(neighbourId, -1L);
     }
 
     @Override
-    public Set<Integer> aliveNeighbours() {
+    public synchronized Set<Integer> aliveNeighbours() {
         return Set.copyOf(aliveNeighboursState);
     }
 }

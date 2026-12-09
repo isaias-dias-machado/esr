@@ -1,4 +1,4 @@
-package dev.pl36.routing;
+package dev.pl36;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -10,11 +10,12 @@ import java.util.Objects;
  * One per-flow routing entry, in the assignment's form
  * {@code { Flow, Cost, Origin, Destinations, State }}.
  *
- * <p>Purpose: the unit of the per-flow routing table every overlay node
- * keeps. Today the placeholder dispatcher in {@code dev.pl36} holds these
- * entries; the routing workstream's real {@code FlowTable} will hold the
- * same record, so the streaming and CLI code built against it now does not
- * change when the real table lands.</p>
+ * <p>Purpose: the unit of the per-flow table the assignment asks every
+ * overlay node to keep. It belongs to the FLOW layer at the composition
+ * root (with {@code FlowDispatcher}): routing is flow-blind by design —
+ * the routing package stores per-server {@code RouteEntry} records
+ * (verified paths + trees) and this record is the per-flow PROJECTION that
+ * reads them, never the other way around.</p>
  *
  * <p>Invariants: {@code flowId} is non-empty; {@code destinations} is an
  * immutable list of node ids with no duplicates; {@code cost} is

@@ -29,6 +29,25 @@ public enum MessageType {
     KEEPALIVE,
 
     /**
+     * The routing workstream's periodic state-transfer advertisement: one
+     * neighbour's full current belief about one origin server (path +
+     * accumulated cost), or an explicit "no route" (empty path). Idempotent,
+     * carries no dedup message id — a loss or a duplicate only delays
+     * learning by one round, never corrupts it (tlaplus/spec.tla, header
+     * "Mensagens"). The payload also carries the sender's probe timestamp,
+     * which the receiver echoes immediately as a {@link #KEEPALIVE_ACK}.
+     */
+    ROUTE_ADVERT,
+
+    /**
+     * The immediate echo of a {@link #ROUTE_ADVERT} (or future
+     * {@link #KEEPALIVE}) probe timestamp, so the prober can compute the
+     * link's RTT with its own clock alone. Never scheduled for a later
+     * period — a delayed echo would measure period + RTT.
+     */
+    KEEPALIVE_ACK,
+
+    /**
      * Client-initiated request for a flow (Stage 2, Strategy 2). The
      * {@code flowId} names the content, not a server; {@code messageId}
      * dedups the request when it is flooded; the {@code payload} carries the

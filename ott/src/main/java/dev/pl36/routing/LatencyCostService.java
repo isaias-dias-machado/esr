@@ -67,7 +67,7 @@ public final class LatencyCostService implements LinkCostService {
      * Purpose: feed one RTT measurement of the link (a probe/echo round;
      * both timestamps are this process's own clock).
      */
-    public void noteRttSample(int neighbourId, long rttMillis) {
+    public synchronized void noteRttSample(int neighbourId, long rttMillis) {
         SampleState state = samples.get(neighbourId);
         double smoothed = state == null
                 ? rttMillis
@@ -88,18 +88,18 @@ public final class LatencyCostService implements LinkCostService {
      * Purpose: forget a neighbour's samples — reconnects start fresh, like
      * the spec's JoinNode.
      */
-    public void reset(int neighbourId) {
+    public synchronized void reset(int neighbourId) {
         samples.remove(neighbourId);
     }
 
     @Override
-    public int weight(int neighbourId) {
+    public synchronized int weight(int neighbourId) {
         SampleState state = samples.get(neighbourId);
         return state == null ? DEFAULT_BUCKET : state.bucket();
     }
 
     @Override
-    public long smoothedLatencyMillis(int neighbourId) {
+    public synchronized long smoothedLatencyMillis(int neighbourId) {
         SampleState state = samples.get(neighbourId);
         return state == null ? -1 : Math.round(state.smoothedRttMillis());
     }

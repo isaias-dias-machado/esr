@@ -47,7 +47,7 @@ public final class FlowTable {
      *
      * @throws IllegalArgumentException if the entry violates ValidPaths
      */
-    public void install(RouteEntry entry) {
+    public synchronized void install(RouteEntry entry) {
         validate(entry);
         routes.put(entry.serverId(), entry);
     }
@@ -55,14 +55,14 @@ public final class FlowTable {
     /**
      * Purpose: drop the route for a server — the "no route" state.
      */
-    public void clear(int serverId) {
+    public synchronized void clear(int serverId) {
         routes.remove(serverId);
     }
 
     /**
      * Purpose: the stored route for a server, or empty (no route).
      */
-    public Optional<RouteEntry> route(int serverId) {
+    public synchronized Optional<RouteEntry> route(int serverId) {
         return Optional.ofNullable(routes.get(serverId));
     }
 
@@ -71,7 +71,7 @@ public final class FlowTable {
      * first hop after itself, the spec's s[2] — which is the FlowEntry's
      * Origin. Empty for the server's own anchor route (it IS the server).
      */
-    public Optional<Integer> originOf(int serverId) {
+    public synchronized Optional<Integer> originOf(int serverId) {
         RouteEntry entry = routes.get(serverId);
         if (entry == null || entry.path().size() < 2) {
             return Optional.empty();
@@ -82,14 +82,14 @@ public final class FlowTable {
     /**
      * Purpose: the servers this node currently holds routes for.
      */
-    public Set<Integer> servers() {
+    public synchronized Set<Integer> servers() {
         return Set.copyOf(routes.keySet());
     }
 
     /**
      * Purpose: an immutable snapshot of all routes, for tests and logs.
      */
-    public Map<Integer, RouteEntry> routes() {
+    public synchronized Map<Integer, RouteEntry> routes() {
         return Map.copyOf(routes);
     }
 

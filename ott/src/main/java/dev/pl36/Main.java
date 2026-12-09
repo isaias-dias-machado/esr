@@ -8,8 +8,10 @@ import dev.pl36.net.UdpDataChannel;
 import dev.pl36.net.UdpDataTransport;
 import dev.pl36.net.api.ControlMessengerListener;
 import dev.pl36.net.api.DataChannelListener;
-import dev.pl36.routing.FlowEntry;
+import dev.pl36.routing.RealScheduler;
+import dev.pl36.routing.RoutingNode;
 import dev.pl36.routing.RoutingTable;
+import dev.pl36.routing.Topology;
 import dev.pl36.scenario.Node;
 import dev.pl36.scenario.Scenario;
 import dev.pl36.scenario.ScenarioParser;
@@ -30,6 +32,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The single deployable OTT program. Three modes:
@@ -161,24 +164,22 @@ public class Main {
         RoutingTable routingTable = RoutingTable.from(scenario, selfId);
         System.out.println(routingTable);
 
+        // The verified routing brain now runs for real: the periodic LearnPath
+        // of tlaplus/spec.tla over the actual TCP control channel, with RTT
+        // probes piggybacked on the adverts (ControlMessengerOverlayTransport).
+        Topology topology = Topology.from(scenario);
+        RealScheduler scheduler = new RealScheduler();
         TcpControlMessenger messenger = new TcpControlMessenger(routingTable, scenario.port());
-        messenger.setListener(new ControlMessengerListener() {
-            @Override
-            public void onNeighborUp(int nodeId) {
-                logNode(selfId, "connected neighbours: " + messenger.connectedNeighbours());
-            }
+        ControlMessengerOverlayTransport overlayTransport =
+                new ControlMessengerOverlayTransport(selfId, messenger);
+        RoutingNode node = new RoutingNode(selfId, topology, overlayTransport, scheduler);
+        overlayTransport.bind(node.liveness(), node.costs());
 
-            @Override
-            public void onNeighborDown(int nodeId) {
-                logNode(selfId, "connected neighbours: " + messenger.connectedNeighbours());
-            }
-
-            @Override
-            public void onMessage(int fromNodeId, ControlMessage message) {
-                logNode(selfId, "control message from " + fromNodeId + ": " + message.type()
-                        + " (no routing wired yet)");
-            }
-        });
+        // The demo's most important evidence: the per-server trees (parent and
+        // children), logged when they change rather than every period.
+        AtomicReference<String> lastTree = new AtomicReference<>("");
+        scheduler.scheduleAtFixedRate(1_000, () ->
+                logTreeIfChanged(selfId, node, topology, lastTree));
 
         // The data channel shares the scenario port (UDP) and asks the control
         // channel whether a neighbour's link is up before sending to it.
@@ -201,13 +202,15 @@ public class Main {
         // UDP first (stop taking data), then TCP, whose close() sends GOODBYE
         // to every neighbour. kill -9 never runs it.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            logNode(selfId, "shutting down: datagrams received per neighbour " + datagramsByNeighbour);
-            dataChannel.close();
             logNode(selfId, "shutting down: sending GOODBYE to neighbours");
-            messenger.close();
+            node.stopGracefully(); // cancels the ticks; unregister closes the messenger (GOODBYE)
+            dataChannel.close();
+            scheduler.close();
+            logNode(selfId, "shutting down: datagrams received per neighbour " + datagramsByNeighbour);
         }, "ott-shutdown"));
 
         messenger.start();
+        node.start();
         dataChannel.start();
 
         // The messenger's threads are virtual (daemon) threads and do not keep
@@ -221,6 +224,33 @@ public class Main {
      */
     private static void logNode(int selfId, String text) {
         System.err.println("[node " + selfId + "] " + text);
+    }
+
+    /**
+     * Purpose: print the per-server routing trees — path, cost, parent and
+     * children (the professor's most-wanted evidence) — when they change,
+     * so the log stays sparse while every reroute is visible.
+     */
+    private static void logTreeIfChanged(int selfId, RoutingNode node, Topology topology,
+                                         AtomicReference<String> lastTree) {
+        StringBuilder snapshot = new StringBuilder();
+        for (int server : topology.servers().stream().sorted().toList()) {
+            snapshot.append("server ").append(server).append(": ");
+            node.table().route(server).ifPresentOrElse(entry -> {
+                snapshot.append("path ").append(entry.path())
+                        .append(" cost ").append(entry.cost())
+                        .append(" parent ")
+                        .append(entry.path().size() > 1 ? entry.path().get(1) : "self")
+                        .append(" children ").append(node.destinationsFor(server));
+            }, () -> snapshot.append("no route"));
+            snapshot.append("; ");
+        }
+        snapshot.append("alive ").append(node.liveness().aliveNeighbours());
+        String current = snapshot.toString();
+        String previous = lastTree.getAndSet(current);
+        if (!current.equals(previous)) {
+            logNode(selfId, "tree: " + current);
+        }
     }
 
     /**

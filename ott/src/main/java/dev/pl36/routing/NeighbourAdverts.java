@@ -28,7 +28,7 @@ public final class NeighbourAdverts {
      * Purpose: record a neighbour's latest belief for a server, replacing
      * any previous one (freshness overwrites, including over "no route").
      */
-    public void store(int neighbourId, RouteAdvert advert) {
+    public synchronized void store(int neighbourId, RouteAdvert advert) {
         latest.computeIfAbsent(neighbourId, id -> new HashMap<>()).put(advert.serverId(), advert);
     }
 
@@ -36,7 +36,7 @@ public final class NeighbourAdverts {
      * Purpose: the neighbour's latest advert for a server, or empty if it
      * never advertised one.
      */
-    public Optional<RouteAdvert> advert(int neighbourId, int serverId) {
+    public synchronized Optional<RouteAdvert> advert(int neighbourId, int serverId) {
         Map<Integer, RouteAdvert> perServer = latest.get(neighbourId);
         return perServer == null ? Optional.empty() : Optional.ofNullable(perServer.get(serverId));
     }
@@ -45,7 +45,7 @@ public final class NeighbourAdverts {
      * Purpose: forget everything a neighbour advertised — on neighbour
      * down; a rejoin relearns from its fresh adverts.
      */
-    public void clear(int neighbourId) {
+    public synchronized void clear(int neighbourId) {
         latest.remove(neighbourId);
     }
 }

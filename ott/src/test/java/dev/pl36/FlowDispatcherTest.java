@@ -5,7 +5,7 @@ import dev.pl36.net.LoopbackMessenger;
 import dev.pl36.net.MessageType;
 import dev.pl36.net.api.ControlMessengerListener;
 import dev.pl36.net.api.DataChannelListener;
-import dev.pl36.routing.FlowEntry;
+import dev.pl36.FlowEntry;
 import dev.pl36.streaming.FrameHandler;
 import dev.pl36.streaming.StreamSink;
 
