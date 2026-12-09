@@ -51,6 +51,15 @@ professor sobre a periodicidade do flood):
     é isso que acontece quando um nó preto morre.
 
 Implementação no ott (refinamentos documentados — o spec fica como está):
+  - Mensagens: o spec não tem canal nem ações de envio — LearnPath(n)
+    lê o valor ATUAL de paths[m]; no código, o anunciar/entregar/
+    recomputar colapsa neste passo atómico. Não é um pressuposto de
+    fiabilidade: o anúncio é state-transfer (o caminho completo,
+    idempotente, repetido a cada período) — uma perda ou uma desordem
+    só atrasa o aprendizado uma ronda, nunca o corrompe. O canal de
+    controlo é TCP (fiável e ordenado) mas o algoritmo não depende
+    disso; a assincronia relevante já está modelada: os LearnPath de
+    todos os nós intercalam-se arbitrariamente.
   - Detetor de falhas: `alive` aqui é global e instantâneo; no código é
     LOCAL e limitado no tempo. HELLO (redial) = JoinNode de volta FRESH;
     GOODBYE (saída graciosa) = deteção imediata, mais forte que o
@@ -223,14 +232,14 @@ Neighbours(n) == { m \in NodeIDs : m # n /\ IsEdge(n, m) }
 \* paths[m] of a neighbour m that are usable simple paths ending at a
 \* black node. The full validity check on s is essential: a neighbour's
 \* stored path may still contain a node that died (stale until its own
-\* next Flood), and Flood must never copy such garbage.
+\* next LearnPath), and LearnPath must never copy such garbage.
 Candidates(n) ==
   { s \in { <<n>> \o paths[m] : m \in Neighbours(n) } :
       /\ IsPath(s)
       /\ UsablePath(s)
       /\ s[Len(s)] \in BlackNodes }
 
-\* The flood recompute for grey node n: among the valid candidates take
+\* The learning step for grey node n: among the valid candidates take
 \* the min-weight one. TIES are broken by the smallest offering
 \* neighbour pid — s[2] IS that neighbour (every valid path starts at
 \* its own node, so paths[m][1] = m), and winners always have length >=
@@ -245,11 +254,12 @@ BestCandidate(n) ==
               winners == { s \in cands : PathW(s) = bestW }
           IN CHOOSE s \in winners : \A t \in winners : s[2] <= t[2]
 
-\* One periodic recompute of node n. Black nodes are the anchors
-\* (distance 0: the path is themselves); grey nodes REPLACE their belief
-\* with BestCandidate(n) — never min(old, new): improvement-only is
-\* what makes count-to-infinity possible.
-Flood(n) ==
+\* One periodic learning step of node n — the collapse of the code's
+\* advertise/deliver/recompute. Black nodes are the anchors (distance
+\* 0: the path is themselves); grey nodes REPLACE their belief with
+\* BestCandidate(n) — never min(old, new): improvement-only is what
+\* makes count-to-infinity possible.
+LearnPath(n) ==
   /\ alive[n]
   /\ paths' = [paths EXCEPT ![n] = IF Color(n) = "black" THEN <<n>> ELSE BestCandidate(n)]
   /\ UNCHANGED << alive, weights, nodeFaults, edgeFaults >>
@@ -267,7 +277,7 @@ KillNode(n) ==
   /\ UNCHANGED << weights, edgeFaults >>
 
 \* Node return/join: a crashed process loses memory, so it comes back
-\* FRESH (empty entry) and learns from the next floods. Immediate —
+\* FRESH (empty entry) and learns from the next flood rounds. Immediate —
 \* any k-round delay is implementation narrative, not correctness.
 \* FREE (no budget), like HealEdge: only a killed node can be dead, and
 \* kills are budgeted, so joins are bounded by kills and the disturbance
@@ -307,20 +317,21 @@ Init ==
   /\ edgeFaults = MaxEdgeFaults
 
 Next ==
-  \/ \E n \in NodeIDs : Flood(n) \/ KillNode(n) \/ JoinNode(n)
+  \/ \E n \in NodeIDs : LearnPath(n) \/ KillNode(n) \/ JoinNode(n)
   \/ \E e \in EdgeSet : EdgeFault(e) \/ HealEdge(e)
 
 vars == << paths, alive, weights, nodeFaults, edgeFaults >>
 
-\* Fairness: every alive node floods infinitely often (the periodicity);
-\* faults are the adversary — bounded, never fair.
-Fairness == \A n \in NodeIDs : WF_vars(Flood(n))
+\* Fairness: every alive node runs its learning step infinitely often
+\* (the periodic flood); faults are the adversary — bounded, never
+\* fair.
+Fairness == \A n \in NodeIDs : WF_vars(LearnPath(n))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 \* Always-hold structural safety: every stored path is a simple path
 \* from its own node ending at a black node. (A fault can leave dead
-\* nodes ON a path — ValidPaths does not care; the next Flood drops
+\* nodes ON a path — ValidPaths does not care; the next LearnPath drops
 \* them.)
 ValidPaths ==
   \A n \in NodeIDs :
@@ -329,9 +340,9 @@ ValidPaths ==
        /\ paths[n][1] = n
        /\ paths[n][Len(paths[n])] \in BlackNodes
 
-\* The goal claim: faults are bounded (budgets), floods are fair, so
-\* eventually — and forever after — every alive node holds a correct
-\* route (or correctly reports none).
+\* The goal claim: faults are bounded (budgets), learning steps are
+\* fair, so eventually — and forever after — every alive node holds a
+\* correct route (or correctly reports none).
 Property == <>[] PostCondition
 
 ====
