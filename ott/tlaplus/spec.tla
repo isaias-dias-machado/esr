@@ -34,9 +34,11 @@ professor sobre a periodicidade do flood):
   - Falhas a tolerar: morte de nós (a cor "branca" é a variável alive),
     regresso/junção de nós (JoinNode), falha de aresta (EdgeFault: o peso
     da aresta passa a MaxWeight) e restauro (HealEdge: o peso volta ao
-    configurado). Para o TLC as falhas de nós e de arestas são limitadas
-    por orçamentos separados: MaxNodeFaults (gasto pela variável
-    nodeFaults) e MaxEdgeFaults (gasto pela variável edgeFaults).
+    configurado). Para o TLC as falhas são limitadas por orçamentos
+    separados: MaxNodeFaults limita as MORTES de nós (variável
+    nodeFaults) e MaxEdgeFaults as falhas de aresta (variável
+    edgeFaults); regressos e restaurações são gratuitos, mas ficam
+    limitados pelo número de mortes/falhas que os tornaram possíveis.
   - O oráculo (BestPaths/MinDist) avalia contra os valores ATUAIS de alive
     e weights: o oráculo partilha o modelo de falhas, senão nenhuma rota
     real conseguida satisfazê-lo.
@@ -56,9 +58,10 @@ CONSTANTS
     NodeIDs,
          BlackNodes,
          Edges,
-    \* Fault budgets per behaviour (verification bounds, not system
-    \* state): node faults (kill/join) spend nodeFaults; edge faults
-    \* (weight jumps to MaxWeight) spend edgeFaults.
+    \* Fault budgets (verification bounds, not system state): node
+    \* DEATHS spend nodeFaults, edge faults (weight jumps to MaxWeight)
+    \* spend edgeFaults. Returns (JoinNode) and heals (HealEdge) are
+    \* free — each is bounded by the budgeted fault that enabled it.
          MaxNodeFaults,
          MaxEdgeFaults
 
@@ -67,13 +70,20 @@ WeightRange == { 1, 2, 3 }
 \* The heaviest weight an edge can carry — where EdgeFault pushes it.
 MaxWeight == CHOOSE w \in WeightRange: \A x \in WeightRange: w >= x
 
+\* Number of nodes — the most a simple path can visit.
+MaxLen == Cardinality(NodeIDs)
+
 EdgeType == [from:NodeIDs, to:NodeIDs, w:WeightRange ]
 
-\* The constants must be well-formed for the definitions below to make sense.
+\* The constants must be well-formed for the definitions below to make
+\* sense. No duplicate undirected edges: ConfiguredWeight CHOOSEes among
+\* the records of a pair, so a second record for the same pair would be
+\* silently ignored.
 ASSUME /\ BlackNodes \subseteq NodeIDs
        /\ \A e \in Edges: /\ { e.from, e.to } \subseteq NodeIDs
                           /\ e.from # e.to
                           /\ e.w \in WeightRange
+       /\ \A e, f \in Edges: { e.from, e.to } = { f.from, f.to } => e = f
        /\ MaxNodeFaults \in Nat /\ MaxEdgeFaults \in Nat
 
 Color(n) == IF n \in BlackNodes THEN "black" ELSE "grey"
@@ -88,28 +98,28 @@ EdgeSet == { { e.from, e.to } : e \in Edges }
 \* paths[n]   : the path node n currently believes best; <<>> = "no route".
 \* alive[n]   : FALSE is the "white"/dead node (cannot forward or receive).
 \* weights[e] : CURRENT weight of undirected edge e \in EdgeSet.
-\* nodeFaults : remaining node-fault budget (kill/join). A MODELING
-\*              ARTIFACT for TLC, not system state.
+\* nodeFaults : remaining death budget (KillNode; JoinNode is free). A
+\*              MODELING ARTIFACT for TLC, not system state.
 \* edgeFaults : remaining edge-fault budget (weight -> MaxWeight). A
 \*              MODELING ARTIFACT for TLC, not system state.
-\* Both bound the adversary: faults provably stop once spent, so the
-\* convergence claim needs no "faults eventually stop" antecedent.
+\* They bound the adversary: budgeted faults stop once spent, and the
+\* free actions (join/heal) are bounded by the budgeted fault that
+\* enabled them — so the convergence claim needs no "faults eventually
+\* stop" antecedent.
 \* NOTE: there is no `dist` variable — a node's believed distance is
 \* derivable from its stored path (PathW), so storing both would only
 \* add a consistency obligation.
 VARIABLES paths, alive, weights, nodeFaults, edgeFaults
 
-\* Sentinel meaning "no path exists". Must exceed every real path weight:
-\* a simple path has at most MaxLen - 1 edges of weight at most 3, and
-\* 1000 is comfortably above that.
-Infinity == 1000
+\* Sentinel meaning "no path exists". Derived so it always exceeds every
+\* real path weight: a simple path has at most MaxLen - 1 edges, each of
+\* weight at most MaxWeight — no real path can reach the sentinel.
+Infinity == MaxWeight * MaxLen + 1
 
 
 \* ------------- Shortest-path definitions (the "oracle") -------------------
 \* These read the CURRENT alive and weights — the oracle shares the fault
 \* model of the algorithm, so it stays meaningful after KillNode/EdgeFault.
-
-MaxLen == Cardinality(NodeIDs)
 
 Seqs == UNION {[1 .. k -> NodeIDs]: k \in 1 .. MaxLen}
 
@@ -215,7 +225,8 @@ Flood(n) ==
   /\ paths' = [paths EXCEPT ![n] = IF Color(n) = "black" THEN <<n>> ELSE BestCandidate(n)]
   /\ UNCHANGED << alive, weights, nodeFaults, edgeFaults >>
 
-\* ---- faults (each spends its budget; never fair) ----
+\* ---- faults (budgeted: KillNode, EdgeFault; free-but-bounded:
+\* ---- JoinNode, HealEdge; never fair) ----
 
 \* Node death: the node stops acting; its own entry is cleared (tidy —
 \* it also keeps ValidPaths trivially true for the dead node).
@@ -229,12 +240,14 @@ KillNode(n) ==
 \* Node return/join: a crashed process loses memory, so it comes back
 \* FRESH (empty entry) and learns from the next floods. Immediate —
 \* any k-round delay is implementation narrative, not correctness.
+\* FREE (no budget), like HealEdge: only a killed node can be dead, and
+\* kills are budgeted, so joins are bounded by kills and the disturbance
+\* still provably stops.
 JoinNode(n) ==
-  /\ ~alive[n] /\ nodeFaults > 0
+  /\ ~alive[n]
   /\ alive' = [alive EXCEPT ![n] = TRUE]
   /\ paths' = [paths EXCEPT ![n] = << >>]
-  /\ nodeFaults' = nodeFaults - 1
-  /\ UNCHANGED << weights, edgeFaults >>
+  /\ UNCHANGED << weights, nodeFaults, edgeFaults >>
 
 \* Edge fault: the weight jumps to the worst possible (congestion /
 \* added latency). Only worsens.
