@@ -18,11 +18,10 @@ Este módulo tem duas camadas:
 Estrutura dos ficheiros TLA+:
   - spec.tla (este módulo): a especificação genérica, parametrizada por
     CONSTANTES — não contém nenhuma instância concreta.
-  - MC_3nodes.tla, MC_4nodes.tla, MC_6nodes_safety_only.tla: instâncias
-    para o TLC (uma por módulo). Cada <modulo>.cfg liga as CONSTANTES às
-    definições da instância com "<-" (o parser do .cfg não aceita records
-    como valores) e escolhe o que verificar: safety + property, ou só
-    safety quando a propriedade é demasiado lenta (6 nós).
+  - MC_3nodes.tla, MC_4nodes.tla: instâncias para o TLC (uma por módulo).
+    Cada <modulo>.cfg liga as CONSTANTES às definições da instância com
+    "<-" (o parser do .cfg não aceita records como valores) e verifica
+    tudo: invariantes de safety + a propriedade de convergência.
 
 O algoritmo (flood + falhas, Init/Next/Spec) está no fim do módulo.
 
@@ -214,8 +213,7 @@ BestCandidate(n) ==
 Flood(n) ==
   /\ alive[n]
   /\ paths' = [paths EXCEPT ![n] = IF Color(n) = "black" THEN <<n>> ELSE BestCandidate(n)]
-  /\ alive' = alive /\ weights' = weights
-  /\ nodeFaults' = nodeFaults /\ edgeFaults' = edgeFaults
+  /\ UNCHANGED << alive, weights, nodeFaults, edgeFaults >>
 
 \* ---- faults (each spends its budget; never fair) ----
 
@@ -226,7 +224,7 @@ KillNode(n) ==
   /\ alive' = [alive EXCEPT ![n] = FALSE]
   /\ paths' = [paths EXCEPT ![n] = << >>]
   /\ nodeFaults' = nodeFaults - 1
-  /\ weights' = weights /\ edgeFaults' = edgeFaults
+  /\ UNCHANGED << weights, edgeFaults >>
 
 \* Node return/join: a crashed process loses memory, so it comes back
 \* FRESH (empty entry) and learns from the next floods. Immediate —
@@ -236,7 +234,7 @@ JoinNode(n) ==
   /\ alive' = [alive EXCEPT ![n] = TRUE]
   /\ paths' = [paths EXCEPT ![n] = << >>]
   /\ nodeFaults' = nodeFaults - 1
-  /\ weights' = weights /\ edgeFaults' = edgeFaults
+  /\ UNCHANGED << weights, edgeFaults >>
 
 \* Edge fault: the weight jumps to the worst possible (congestion /
 \* added latency). Only worsens.
@@ -244,7 +242,7 @@ EdgeFault(e) ==
   /\ edgeFaults > 0 /\ weights[e] # MaxWeight
   /\ weights' = [weights EXCEPT ![e] = MaxWeight]
   /\ edgeFaults' = edgeFaults - 1
-  /\ alive' = alive /\ paths' = paths /\ nodeFaults' = nodeFaults
+  /\ UNCHANGED << alive, paths, nodeFaults >>
 
 \* Restoration: the edge goes back to its configured weight. FREE (no
 \* budget): it is only enabled on a perturbed edge, and re-perturbing
@@ -253,8 +251,7 @@ EdgeFault(e) ==
 HealEdge(e) ==
   /\ weights[e] # ConfiguredWeight(e)
   /\ weights' = [weights EXCEPT ![e] = ConfiguredWeight(e)]
-  /\ alive' = alive /\ paths' = paths
-  /\ nodeFaults' = nodeFaults /\ edgeFaults' = edgeFaults
+  /\ UNCHANGED << alive, paths, nodeFaults, edgeFaults >>
 
 \* ---- behaviour ----
 
