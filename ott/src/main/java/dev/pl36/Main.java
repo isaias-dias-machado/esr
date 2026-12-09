@@ -178,7 +178,7 @@ public class Main {
             throw new RuntimeException(e);
         }
 
-        OverlayWiring overlay = OverlayWiring.start(selfId, scenario, config, Set.of());
+        OverlayWiring overlay = OverlayWiring.start(selfId, scenario, config, Map.of(), 0);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(selfId), "ott-shutdown"));
 
         // The messenger's threads are virtual (daemon) threads and do not keep
@@ -231,18 +231,20 @@ public class Main {
                                  FlowForwarder flowForwarder,
                                  TcpControlMessenger messenger,
                                  RealScheduler scheduler,
-                                 UdpDataTransport dataChannel,
-                                 ConcurrentHashMap<Integer, AtomicLong> datagramsByNeighbour) {
+                                 UdpDataTransport dataChannel) {
 
         /**
          * Purpose: build, start and log one node's overlay wiring.
          *
-         * @param config    every timer of this process (read from the env)
-         * @param ownedFlows the flow ids this node serves (server mode;
-         *                   empty for relays and clients) — announced to the
-         *                   overlay so any node can map a flow to its server
+         * @param config           every timer of this process (read from the env)
+         * @param ownedVideos      the videos this node serves, by flow id
+         *                         (server mode; empty for relays and
+         *                         clients) — announced to the overlay and
+         *                         streamed on activation
+         * @param framePeriodMillis the frame period of the owned sources
          */
-        static OverlayWiring start(int selfId, Scenario scenario, OttConfig config, Set<String> ownedFlows) {
+        static OverlayWiring start(int selfId, Scenario scenario, OttConfig config,
+                                   Map<String, Path> ownedVideos, long framePeriodMillis) {
             RoutingTable routingTable = RoutingTable.from(scenario, selfId);
             System.out.println(routingTable);
 
@@ -255,17 +257,20 @@ public class Main {
             RoutingNode node = new RoutingNode(selfId, topology, overlayTransport, scheduler, config.routing());
             overlayTransport.bind(node.liveness(), node.costs());
 
+            // The per-hop data channel: same scenario port as the control
+            // plane, neighbours from the scenario, gated on live links.
+            UdpDataTransport dataChannel =
+                    new UdpDataTransport(routingTable, scenario.port(), messenger::isConnected);
+
             // The flow layer shares the routing channel: the registry maps
-            // flow names to owning servers (its own flows + the ANNOUNCE
-            // adverts it learns), and re-announces its full view every
-            // period — M3's first half.
-            FlowRegistry flowRegistry = new FlowRegistry(selfId, ownedFlows, overlayTransport, scheduler,
-                    node.table(), node.liveness(), config.routing().routingPeriodMillis());
-            // The M3 data plane's state machine: activations travel upstream
-            // through it (WANT_FLOW/LEAVE_FLOW), per-flow entries live here.
+            // flow names to owning servers, the forwarder holds the per-flow
+            // entries and the data plane — together they are M3.
+            FlowRegistry flowRegistry = new FlowRegistry(selfId, ownedVideos.keySet(), overlayTransport,
+                    scheduler, node.table(), node.liveness(), config.routing().routingPeriodMillis());
             FlowForwarder flowForwarder = new FlowForwarder(selfId, flowRegistry, node.table(),
                     node.liveness(), overlayTransport, scheduler,
-                    config.routing().routingPeriodMillis(), config.flowInterestTimeoutMillis());
+                    config.routing().routingPeriodMillis(), config.flowInterestTimeoutMillis(),
+                    dataChannel, ownedVideos, framePeriodMillis);
             node.setFlowLayerListener((fromNodeId, message) -> {
                 if (message instanceof FlowAdvert) {
                     flowRegistry.onFlowMessage(fromNodeId, message);
@@ -273,6 +278,7 @@ public class Main {
                     flowForwarder.onFlowMessage(fromNodeId, message);
                 }
             });
+            dataChannel.setListener(flowForwarder::onDatagram);
 
             // The demo's most important evidence: the per-server trees (parent
             // and children) plus the flow→server view, logged when they change
@@ -281,30 +287,12 @@ public class Main {
             scheduler.scheduleAtFixedRate(config.treeLogPeriodMillis(), () ->
                     logTreeIfChanged(selfId, node, topology, flowRegistry, lastTree));
 
-            // The data channel shares the scenario port (UDP) and asks the
-            // control channel whether a neighbour's link is up before sending.
-            UdpDataTransport dataChannel =
-                    new UdpDataTransport(routingTable, scenario.port(), messenger::isConnected);
-            // Data-plane forwarding (M3) is not wired yet: count datagrams per
-            // neighbour, log the first one from each.
-            ConcurrentHashMap<Integer, AtomicLong> datagramsByNeighbour = new ConcurrentHashMap<>();
-            dataChannel.setListener((fromNodeId, packet) -> {
-                long count = datagramsByNeighbour
-                        .computeIfAbsent(fromNodeId, id -> new AtomicLong())
-                        .incrementAndGet();
-                if (count == 1) {
-                    logNode(selfId, "first datagram from " + fromNodeId + " (" + packet.length
-                            + " bytes); no forwarding wired yet, counting only");
-                }
-            });
-
             messenger.start();
             node.start();
             flowRegistry.start();
             flowForwarder.start();
             dataChannel.start();
-            return new OverlayWiring(node, flowRegistry, flowForwarder, messenger, scheduler,
-                    dataChannel, datagramsByNeighbour);
+            return new OverlayWiring(node, flowRegistry, flowForwarder, messenger, scheduler, dataChannel);
         }
 
         /**
@@ -319,7 +307,6 @@ public class Main {
             flowForwarder.stop();
             dataChannel.close();
             scheduler.close();
-            logNode(selfId, "shutting down: datagrams received per neighbour " + datagramsByNeighbour);
         }
     }
 
@@ -425,7 +412,7 @@ public class Main {
         if (overlaySpec != null) {
             OverlayWiring overlay =
                     OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config,
-                            ownedFlows.keySet());
+                            ownedFlows, framePeriodMillis);
             Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
                     "ott-shutdown"));
             System.out.printf("server: joined the overlay as node %d (scenario port %d)%n",
@@ -507,25 +494,27 @@ public class Main {
         List<String> wantedFlows = wantedFlows(flags);
         OverlaySpec overlaySpec = OverlaySpec.from(flags);
 
-        // The assignment's "clients are also overlay nodes": with --node-id +
-        // --scenario the client joins the routing overlay next to its
-        // streaming role, so routes to the streamers are maintained for it
-        // too (the data path stays direct until the M3 forwarding milestone).
+        // The assignment's "clients are also overlay nodes" — with --node-id +
+        // --scenario the client joins the routing overlay and everything
+        // (activation AND frames) rides it: per-flow entries build along the
+        // tree, the sources' frames hop relay by relay.
         if (overlaySpec != null) {
             OverlayWiring overlay =
-                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config, Set.of());
+                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config, Map.of(), 0);
             Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
                     "ott-shutdown"));
             System.out.printf("client: joined the overlay as node %d (scenario port %d)%n",
                     overlaySpec.nodeId(), overlaySpec.scenario().port());
-            // The overlay data plane's activation: the per-flow entries build
-            // along the routing tree (until P4 wires the frames, the direct
-            // path below keeps streaming).
             for (String flowId : wantedFlows) {
+                StreamSink sink = new StreamSink(flowId, new ConsoleFrameHandler());
+                overlay.flowForwarder().setFrameHandler(flowId, sink);
                 overlay.flowForwarder().want(flowId);
             }
-            System.out.printf("client: activated flows %s over the overlay (refreshed every %d ms)%n",
+            System.out.printf("client: wants flows %s over the overlay (activation refreshed every %d ms; "
+                            + "frames arrive on the scenario data port)%n",
                     wantedFlows, config.routing().routingPeriodMillis());
+            new CountDownLatch(1).await();
+            return; // the standalone direct path below is for clients without an overlay
         }
 
         UdpDataChannel channel = new UdpDataChannel(listenPort, Map.of());

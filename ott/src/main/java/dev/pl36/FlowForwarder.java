@@ -1,11 +1,18 @@
 package dev.pl36;
 
+import dev.pl36.net.DataPacketHeader;
+import dev.pl36.net.api.DataChannel;
+import dev.pl36.net.api.DataChannelListener;
 import dev.pl36.routing.FlowTable;
 import dev.pl36.routing.LivenessService;
 import dev.pl36.routing.api.NeighbourListener;
 import dev.pl36.routing.api.OverlayTransport;
 import dev.pl36.routing.api.Scheduler;
+import dev.pl36.streaming.MjpegVideoStream;
+import dev.pl36.streaming.StreamSource;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -31,7 +38,12 @@ import java.util.TreeSet;
  * (each node forwards it to its current parent — the assignment's
  * "activation forwarded following the Origin field"), and the client
  * re-sends it every refresh period: idempotent upstream, and the
- * self-healing that re-establishes interest after any reroute.</p>
+ * self-healing that re-establishes interest after any reroute. On the
+ * data plane, {@link #onDatagram} forwards every frame to the entry's
+ * Destinations minus the arrival neighbour (one copy per link), the
+ * owning server drives one {@link dev.pl36.streaming.StreamSource} per
+ * flow with destinations read live, and a client's registered sink
+ * consumes the frames it asked for.</p>
  *
  * <p>Invariants: all state mutates under this object's monitor (the
  * messenger's threads deliver activations, the scheduler thread refreshes
@@ -61,9 +73,15 @@ public final class FlowForwarder {
     private final Scheduler scheduler;
     private final long refreshPeriodMillis;
     private final long interestTimeoutMillis;
+    private final DataChannel dataChannel;
+    private final Map<String, Path> ownedVideos;
+    private final long framePeriodMillis;
     private final Map<String, FlowLink> links = new HashMap<>();
     private final Set<String> wantedFlows = new HashSet<>();
     private final Set<String> loggedUnknownFlows = new HashSet<>();
+    private final Map<String, DataChannelListener> frameHandlers = new HashMap<>();
+    private final Map<String, StreamSource> sources = new HashMap<>();
+    private final Map<String, Scheduler.TaskHandle> frameTicks = new HashMap<>();
     private Scheduler.TaskHandle tickHandle;
 
     /**
@@ -75,16 +93,26 @@ public final class FlowForwarder {
      *                              downstream neighbours are pruned)
      * @param transport             the overlay control seam (activations
      *                              and leaves travel here)
-     * @param scheduler             the time seam (refresh + sweep tick)
+     * @param scheduler             the time seam (refresh + sweep + frame
+     *                              ticks)
      * @param refreshPeriodMillis   how often a client re-sends its
      *                              activations — deliberately the routing
      *                              period, one overlay heartbeat
      * @param interestTimeoutMillis how long an unrefreshed entry may live
      *                              before the sweep removes it
+     * @param dataChannel           the per-hop data channel (frame
+     *                              forwarding and the owned sources send
+     *                              here)
+     * @param ownedVideos           the videos this node serves, by flow id
+     *                              (server mode; empty on relays and
+     *                              clients)
+     * @param framePeriodMillis     the frame period of the owned sources
+     *                              (the inverse of --fps)
      */
     public FlowForwarder(int selfId, FlowRegistry registry, FlowTable table, LivenessService liveness,
                         OverlayTransport transport, Scheduler scheduler,
-                        long refreshPeriodMillis, long interestTimeoutMillis) {
+                        long refreshPeriodMillis, long interestTimeoutMillis,
+                        DataChannel dataChannel, Map<String, Path> ownedVideos, long framePeriodMillis) {
         this.selfId = selfId;
         this.registry = registry;
         this.table = table;
@@ -93,6 +121,9 @@ public final class FlowForwarder {
         this.scheduler = scheduler;
         this.refreshPeriodMillis = refreshPeriodMillis;
         this.interestTimeoutMillis = interestTimeoutMillis;
+        this.dataChannel = dataChannel;
+        this.ownedVideos = Map.copyOf(ownedVideos);
+        this.framePeriodMillis = framePeriodMillis;
     }
 
     /**
@@ -115,12 +146,15 @@ public final class FlowForwarder {
     }
 
     /**
-     * Purpose: stop the refresh/sweep tick (the shutdown-hook counterpart
-     * of {@link #start()}).
+     * Purpose: stop the refresh/sweep tick and every owned source (the
+     * shutdown-hook counterpart of {@link #start()}).
      */
     public synchronized void stop() {
         if (tickHandle != null) {
             tickHandle.cancel();
+        }
+        for (String flowId : sources.keySet().toArray(new String[0])) {
+            stopSource(flowId, "node shutting down");
         }
     }
 
@@ -165,6 +199,69 @@ public final class FlowForwarder {
      */
     public synchronized Set<String> wantedFlows() {
         return Set.copyOf(wantedFlows);
+    }
+
+    /**
+     * Purpose: register this CLIENT's sink for a flow — every datagram of
+     * that flow that reaches this node (whether it also forwards
+     * downstream or not) is handed to the handler.
+     */
+    public synchronized void setFrameHandler(String flowId, DataChannelListener handler) {
+        frameHandlers.put(flowId, handler);
+    }
+
+    /**
+     * Purpose: the data-plane entry point — one datagram arrived from a
+     * neighbour. Parse only the header (flow id + sequence), forward the
+     * RAW datagram to every destination except the arrival neighbour (one
+     * copy per link, never back upstream), and deliver to this node's own
+     * sink when it wants the flow. The forward of each frame is logged —
+     * the assignment's "each forward logs debug information".
+     *
+     * <p>Failure modes: a malformed datagram is dropped (logged once per
+     * node); a datagram for a flow with no entry and no local want is
+     * dropped and logged once — normal during the repair window after a
+     * reroute, while data still trickles along the old path.</p>
+     */
+    public synchronized void onDatagram(int fromNodeId, byte[] packet) {
+        DataPacketHeader header;
+        try {
+            header = DataPacketHeader.decode(packet);
+        } catch (RuntimeException malformed) {
+            logOnce("malformed", "dropping malformed datagram from " + fromNodeId
+                    + ": " + malformed.getMessage());
+            return;
+        }
+        DataChannelListener localSink = frameHandlers.get(header.flowId());
+        FlowLink link = links.get(header.flowId());
+        if (link == null) {
+            if (localSink != null && wantedFlows.contains(header.flowId())) {
+                localSink.onDatagram(fromNodeId, packet);
+            } else {
+                logOnce(header.flowId(), "datagram seq " + header.sequenceNumber() + " from "
+                        + fromNodeId + " but no entry and no local want — dropped");
+            }
+            return;
+        }
+        List<Integer> forwardedTo = new java.util.ArrayList<>();
+        for (int destination : link.destinations()) {
+            if (destination == fromNodeId) {
+                continue; // never back towards the arrival neighbour
+            }
+            try {
+                dataChannel.sendDatagram(destination, packet);
+                forwardedTo.add(destination);
+            } catch (RuntimeException linkDown) {
+                log(header.flowId(), "cannot forward seq " + header.sequenceNumber() + " to "
+                        + destination + ": " + linkDown.getMessage());
+            }
+        }
+        System.err.println("[node " + selfId + "] forward flow=" + header.flowId()
+                + " seq=" + header.sequenceNumber() + " from " + fromNodeId
+                + (forwardedTo.isEmpty() ? " (no destination)" : " to " + forwardedTo));
+        if (localSink != null && wantedFlows.contains(header.flowId())) {
+            localSink.onDatagram(fromNodeId, packet);
+        }
     }
 
     /**
@@ -224,7 +321,9 @@ public final class FlowForwarder {
         if (remaining.isEmpty()) {
             links.remove(flowId);
             log(flowId, "leave from " + fromNeighbour + ": no destination left, entry inactive");
-            if (link.ownerServer() != selfId) {
+            if (link.ownerServer() == selfId) {
+                stopSource(flowId, "no destination left");
+            } else {
                 parentTowards(link.ownerServer())
                         .ifPresent(parent -> transport.send(selfId, parent, new LeaveFlow(flowId)));
             }
@@ -246,6 +345,9 @@ public final class FlowForwarder {
                     scheduler.nowMillis()));
             log(flowId, "activation from " + destination + ": entry now "
                     + entryFor(flowId).orElseThrow());
+            if (ownerServer == selfId) {
+                ensureSourceRunning(flowId);
+            }
             return;
         }
         Set<Integer> destinations = new HashSet<>(link.destinations());
@@ -279,7 +381,9 @@ public final class FlowForwarder {
             }
             log(entry.getKey(), "interest expired after " + interestTimeoutMillis
                     + " ms without a refresh — entry removed");
-            if (link.ownerServer() != selfId) {
+            if (link.ownerServer() == selfId) {
+                stopSource(entry.getKey(), "interest expired");
+            } else {
                 parentTowards(link.ownerServer())
                         .ifPresent(parent -> transport.send(selfId, parent, new LeaveFlow(entry.getKey())));
             }
@@ -304,7 +408,9 @@ public final class FlowForwarder {
             if (remaining.isEmpty()) {
                 links.remove(flowId);
                 log(flowId, "destination " + neighbourId + " died: no destination left, entry inactive");
-                if (link.ownerServer() != selfId) {
+                if (link.ownerServer() == selfId) {
+                    stopSource(flowId, "no destination left");
+                } else {
                     parentTowards(link.ownerServer())
                             .ifPresent(parent -> transport.send(selfId, parent, new LeaveFlow(flowId)));
                 }
@@ -335,6 +441,75 @@ public final class FlowForwarder {
         return table.route(ownerServer)
                 .filter(route -> route.path().size() > 1)
                 .map(route -> route.path().get(1));
+    }
+
+    /**
+     * Purpose: start this SERVER's source for one owned flow on its first
+     * activation — the destinations are read LIVE from the entry on every
+     * frame, so later activations simply join the running stream. Frames
+     * are pumped by the process scheduler (deterministic on the fakes,
+     * RealScheduler in production).
+     */
+    private synchronized void ensureSourceRunning(String flowId) {
+        if (sources.containsKey(flowId) || !ownedVideos.containsKey(flowId)) {
+            return;
+        }
+        Path videoPath = ownedVideos.get(flowId);
+        try {
+            MjpegVideoStream video = new MjpegVideoStream(videoPath);
+            StreamSource source = new StreamSource(flowId, video, dataChannel,
+                    () -> currentDestinations(flowId), framePeriodMillis);
+            sources.put(flowId, source);
+            frameTicks.put(flowId, scheduler.scheduleAtFixedRate(framePeriodMillis,
+                    () -> pumpOneFrame(flowId)));
+            log(flowId, "source started from " + videoPath
+                    + " (frame period " + framePeriodMillis + " ms)");
+        } catch (IOException | RuntimeException failure) {
+            log(flowId, "cannot serve '" + videoPath + "': " + failure);
+        }
+    }
+
+    /**
+     * Purpose: the frame tick of one owned flow — send one frame, stop at
+     * the end of the video or on a read failure (a dead video must not
+     * spin the scheduler).
+     */
+    private synchronized void pumpOneFrame(String flowId) {
+        StreamSource source = sources.get(flowId);
+        if (source == null) {
+            return;
+        }
+        try {
+            if (!source.sendNextFrame()) {
+                stopSource(flowId, "end of video after " + source.framesSent() + " frame(s)");
+            }
+        } catch (IOException videoFailure) {
+            stopSource(flowId, "video read failed: " + videoFailure.getMessage());
+        }
+    }
+
+    /**
+     * Purpose: stop one owned flow's source and its frame tick.
+     */
+    private synchronized void stopSource(String flowId, String reason) {
+        StreamSource source = sources.remove(flowId);
+        Scheduler.TaskHandle frameTick = frameTicks.remove(flowId);
+        if (frameTick != null) {
+            frameTick.cancel();
+        }
+        if (source != null) {
+            source.stop();
+            log(flowId, "source stopped: " + reason);
+        }
+    }
+
+    /**
+     * Purpose: the live destination view of one flow, for the owned
+     * sources' per-frame reads (empty when no entry exists).
+     */
+    private synchronized List<Integer> currentDestinations(String flowId) {
+        FlowLink link = links.get(flowId);
+        return link == null ? List.of() : sorted(link.destinations());
     }
 
     private static List<Integer> sorted(Set<Integer> ids) {

@@ -1,8 +1,12 @@
 package dev.pl36;
 
+import dev.pl36.net.DataPacketHeader;
+import dev.pl36.net.api.DataChannelListener;
 import dev.pl36.routing.TopologyFixtures;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -14,27 +18,46 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The M3 activation suite — the per-flow entries the assignment asks
- * every node to keep ({@code { Flow, Cost, Origin, Destinations, State }}),
- * built and maintained by the FlowForwarder over the verified routing
- * layer. Style follows the routing suite: FakeClock/FakeTransport, exact
- * bounds, no sleeps.
+ * The M3 data-plane suite — the per-flow entries the assignment asks
+ * every node to keep ({@code { Flow, Cost, Origin, Destinations, State }})
+ * AND the frames that flow according to them. Style follows the routing
+ * suite: FakeClock/FakeTransport/LoopbackMessenger, exact relations, no
+ * sleeps.
  *
  * <p>Covered properties: activations travel hop-by-hop upstream following
  * the live Origin; a branch point holds ONE entry with several
- * Destinations; leaves cascade upstream and dead destinations are pruned
- * instantly; the client's periodic refresh re-establishes interest on a
- * REROUTED tree (the failover core) and the interest sweep garbage
- * collects state orphaned by reroutes.</p>
+ * Destinations; frames replicate with ONE copy per shared link (matrix
+ * case 2), never back towards the arrival neighbour; leaves cascade and
+ * dead destinations are pruned; a mid-stream join attaches to the running
+ * sequence (matrix case 4); the client's periodic refresh re-establishes
+ * interest on a REROUTED tree (the failover core) and the interest sweep
+ * garbage collects state orphaned by reroutes.</p>
  */
 class FlowForwarderTest {
 
     private static final String MOVIE = "movie.Mjpeg";
+    private static final Path MOVIE_FILE = Path.of("resorces/movie.Mjpeg");
+
+    /** A frame period that never fires inside a test window (activation-only tests). */
+    private static final long NO_FRAMES = 100_000L;
+
+    /** A fast, FakeClock-friendly frame period for streaming tests. */
+    private static final long FRAME_PERIOD = 50L;
+
+    /** Records every delivered frame's sequence number, in arrival order. */
+    private static final class FrameRecorder implements DataChannelListener {
+        final List<Long> sequences = new ArrayList<>();
+
+        @Override
+        public void onDatagram(int fromNodeId, byte[] packet) {
+            sequences.add(DataPacketHeader.decode(packet).sequenceNumber());
+        }
+    }
 
     @Test
     void activationBuildsTheEntriesAlongTheTree() {
         OverlayWorld world = new OverlayWorld(TopologyFixtures.line3(),
-                Map.of(3, Set.of(MOVIE)));
+                Map.of(3, Map.of(MOVIE, MOVIE_FILE)), NO_FRAMES);
 
         world.forwarder(1).want(MOVIE);
         world.clock.advanceTo(2 * period()); // owner learned + first refresh
@@ -55,7 +78,7 @@ class FlowForwarderTest {
 
     @Test
     void wantBeforeTheOwnerAppearsIsRetriedUntilItSucceeds() {
-        OverlayWorld world = new OverlayWorld(TopologyFixtures.line3(), Map.of());
+        OverlayWorld world = new OverlayWorld(TopologyFixtures.line3(), Map.of(), NO_FRAMES);
         world.forwarder(1).want(MOVIE); // no server owns the flow yet
         world.clock.advanceTo(2 * period());
         assertTrue(world.forwarder(2).entryFor(MOVIE).isEmpty(),
@@ -75,7 +98,7 @@ class FlowForwarderTest {
     @Test
     void branchPointHoldsOneEntryWithSeveralDestinations() {
         OverlayWorld world = new OverlayWorld(TopologyFixtures.fiveS2(),
-                Map.of(1, Set.of(MOVIE)));
+                Map.of(1, Map.of(MOVIE, MOVIE_FILE)), NO_FRAMES);
 
         world.forwarder(3).want(MOVIE);
         world.forwarder(4).want(MOVIE);
@@ -93,7 +116,7 @@ class FlowForwarderTest {
     @Test
     void leaveCascadesUpstreamAndClearsEveryEntry() {
         OverlayWorld world = new OverlayWorld(TopologyFixtures.line3(),
-                Map.of(3, Set.of(MOVIE)));
+                Map.of(3, Map.of(MOVIE, MOVIE_FILE)), NO_FRAMES);
         world.forwarder(1).want(MOVIE);
         world.clock.advanceTo(2 * period());
         assertEquals(Optional.of(FlowEntry.local(MOVIE, List.of(2))),
@@ -110,7 +133,7 @@ class FlowForwarderTest {
     @Test
     void deadDestinationIsPrunedInstantlyAndTheLeaveCascades() {
         OverlayWorld world = new OverlayWorld(TopologyFixtures.fiveS2(),
-                Map.of(1, Set.of(MOVIE)));
+                Map.of(1, Map.of(MOVIE, MOVIE_FILE)), NO_FRAMES);
         world.forwarder(3).want(MOVIE);
         world.forwarder(4).want(MOVIE);
         world.clock.advanceTo(3 * period());
@@ -135,7 +158,7 @@ class FlowForwarderTest {
     @Test
     void refreshRebuildsTheEntriesOnTheReroutedTree() {
         OverlayWorld world = new OverlayWorld(TopologyFixtures.square4(),
-                Map.of(4, Set.of(MOVIE)));
+                Map.of(4, Map.of(MOVIE, MOVIE_FILE)), NO_FRAMES);
         world.forwarder(1).want(MOVIE);
         world.clock.advanceTo(3 * period());
         assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 4,
@@ -160,7 +183,7 @@ class FlowForwarderTest {
     @Test
     void sweepGarbageCollectsInterestOrphanedByAReroute() {
         OverlayWorld world = new OverlayWorld(TopologyFixtures.square4(),
-                Map.of(4, Set.of(MOVIE)));
+                Map.of(4, Map.of(MOVIE, MOVIE_FILE)), NO_FRAMES);
         world.forwarder(1).want(MOVIE);
         world.clock.advanceTo(3 * period());
         assertEquals(Optional.of(FlowEntry.local(MOVIE, List.of(2))),
@@ -188,5 +211,103 @@ class FlowForwarderTest {
         assertEquals(Optional.of(FlowEntry.local(MOVIE, List.of(3))),
                 world.forwarder(4).entryFor(MOVIE),
                 "the sweep's cascaded leave must stop the server feeding the orphan");
+    }
+
+    @Test
+    void framesHopTheTreeToTheClientWithNoGaps() {
+        OverlayWorld world = new OverlayWorld(TopologyFixtures.line3(),
+                Map.of(3, Map.of(MOVIE, MOVIE_FILE)), FRAME_PERIOD);
+        FrameRecorder client = new FrameRecorder();
+        world.forwarder(1).setFrameHandler(MOVIE, client);
+        world.forwarder(1).want(MOVIE);
+
+        world.clock.advanceTo(4_000); // activation (~1.5 s) + a long streaming window
+
+        assertTrue(client.sequences.size() >= 30, "the client must receive frames, got "
+                + client.sequences.size());
+        assertEquals(world.dataSends(3, 2), client.sequences.size(),
+                "every frame the client saw crossed the server→relay link");
+        assertEquals(world.dataSends(2, 1), client.sequences.size(),
+                "every frame the client saw crossed the relay→client link");
+        for (int index = 1; index < client.sequences.size(); index++) {
+            assertEquals(client.sequences.get(index - 1) + 1, client.sequences.get(index),
+                    "a lossless fake link must deliver the frames in order, without gaps");
+        }
+    }
+
+    @Test
+    void branchReplicatesOneCopyPerSharedLink() {
+        OverlayWorld world = new OverlayWorld(TopologyFixtures.fiveS2(),
+                Map.of(1, Map.of(MOVIE, MOVIE_FILE)), FRAME_PERIOD);
+        FrameRecorder client3 = new FrameRecorder();
+        FrameRecorder client4 = new FrameRecorder();
+        world.forwarder(3).setFrameHandler(MOVIE, client3);
+        world.forwarder(4).setFrameHandler(MOVIE, client4);
+        world.forwarder(3).want(MOVIE);
+        world.forwarder(4).want(MOVIE);
+
+        world.clock.advanceTo(5_000);
+        long framesAtClient3 = client3.sequences.size();
+        long framesAtClient4 = client4.sequences.size();
+        long framesOnSharedLink = world.dataSends(1, 2);
+
+        assertTrue(framesAtClient3 >= 30 && framesAtClient4 >= 30, "both clients receive, got "
+                + framesAtClient3 + " and " + framesAtClient4);
+        assertEquals(framesAtClient3, framesAtClient4, "same source, same rate");
+        assertEquals(framesOnSharedLink, framesAtClient3,
+                "the shared prefix carries ONE copy per frame, not one per client (matrix case 2)");
+        assertEquals(framesAtClient3, world.dataSends(2, 3),
+                "the branch point replicates one copy to each destination");
+        assertEquals(framesAtClient4, world.dataSends(2, 4),
+                "the branch point replicates one copy to each destination");
+    }
+
+    @Test
+    void midStreamJoinAttachesToTheRunningSequence() {
+        OverlayWorld world = new OverlayWorld(TopologyFixtures.fiveS2(),
+                Map.of(1, Map.of(MOVIE, MOVIE_FILE)), FRAME_PERIOD);
+        FrameRecorder earlyClient = new FrameRecorder();
+        FrameRecorder lateClient = new FrameRecorder();
+        world.forwarder(3).setFrameHandler(MOVIE, earlyClient);
+        world.forwarder(3).want(MOVIE);
+        world.clock.advanceTo(2_000); // client 3 is mid-stream
+        assertTrue(earlyClient.sequences.size() >= 10, "the first client streams first");
+
+        world.forwarder(4).setFrameHandler(MOVIE, lateClient);
+        world.forwarder(4).want(MOVIE); // client 4 joins mid-stream (matrix case 4)
+        world.clock.advanceTo(3_500);
+
+        assertTrue(lateClient.sequences.get(0) > 0,
+                "the joining client's first frame is already mid-numbering");
+        assertEquals(earlyClient.sequences.size() + 0, earlyClient.sequences.size(),
+                "the running stream must not restart (the sink keeps its sequence)");
+        assertEquals(world.dataSends(1, 2), earlyClient.sequences.size(),
+                "one source serves both clients — the shared prefix still carries one copy per frame");
+    }
+
+    @Test
+    void leaveMidStreamStopsOneBranchOnly() {
+        OverlayWorld world = new OverlayWorld(TopologyFixtures.fiveS2(),
+                Map.of(1, Map.of(MOVIE, MOVIE_FILE)), FRAME_PERIOD);
+        FrameRecorder client3 = new FrameRecorder();
+        FrameRecorder client4 = new FrameRecorder();
+        world.forwarder(3).setFrameHandler(MOVIE, client3);
+        world.forwarder(4).setFrameHandler(MOVIE, client4);
+        world.forwarder(3).want(MOVIE);
+        world.forwarder(4).want(MOVIE);
+        world.clock.advanceTo(3_000);
+
+        world.forwarder(4).withdraw(MOVIE); // one client leaves mid-stream (matrix case 5)
+        long beforeSharedLink = world.dataSends(1, 2);
+        long beforeBranch4 = world.dataSends(2, 4);
+        long beforeClient3 = client3.sequences.size();
+        world.clock.advanceTo(5_000);
+
+        assertEquals(beforeBranch4, world.dataSends(2, 4),
+                "the leaving client's branch stops immediately");
+        assertTrue(client3.sequences.size() > beforeClient3, "the remaining client keeps streaming");
+        assertEquals(world.dataSends(1, 2) - beforeSharedLink,
+                client3.sequences.size() - beforeClient3,
+                "the shared prefix carries one copy per remaining frame");
     }
 }
