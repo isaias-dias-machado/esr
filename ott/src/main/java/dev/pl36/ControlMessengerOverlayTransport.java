@@ -22,9 +22,10 @@ import dev.pl36.routing.api.OverlayTransport;
  * inbound message and connectivity event refreshes the
  * {@link LivenessService}; connection down (GOODBYE or EOF — the messenger
  * does not distinguish them) maps to CONNECTION_LOST, which is instant
- * detection either way. Non-routing control messages (WANT_FLOW, ...)
- * pass straight through to the receiver, so the flow layer can share this
- * channel later.</p>
+ * detection either way. ANNOUNCE payloads decode to {@link FlowAdvert}s
+ * the same way; every other non-routing control message (WANT_FLOW, ...)
+ * passes straight through to the receiver, so the flow
+ * layer shares this channel.</p>
  *
  * <p>Invariants: one adapter per node process; bind() precedes messenger
  * events (Main wires it that way); connection establishment, handshake and
@@ -98,13 +99,16 @@ public final class ControlMessengerOverlayTransport implements OverlayTransport,
         // no-op by design (see class javadoc)
     }
 
-    /** {@inheritDoc} — encodes RouteAdverts; OverlaySignals never travel this way. */
+    /** {@inheritDoc} — encodes RouteAdverts and FlowAdverts; OverlaySignals never travel this way. */
     @Override
     public void send(int fromNodeId, int toNodeId, Object message) {
         if (message instanceof RouteAdvert advert) {
             messenger.send(toNodeId, new ControlMessage(
                     MessageType.ROUTE_ADVERT, 0, null,
                     RouteAdvertCodec.encode(advert, System.nanoTime())));
+        } else if (message instanceof FlowAdvert advert) {
+            messenger.send(toNodeId, new ControlMessage(
+                    MessageType.ANNOUNCE, 0, null, FlowAdvertCodec.encode(advert)));
         }
     }
 
@@ -122,6 +126,12 @@ public final class ControlMessengerOverlayTransport implements OverlayTransport,
                 if (receiver != null) {
                     receiver.onMessage(fromNodeId,
                             new RouteAdvert(wire.server(), wire.path(), wire.cost()));
+                }
+            }
+            case ANNOUNCE -> {
+                noteHeard(fromNodeId);
+                if (receiver != null) {
+                    receiver.onMessage(fromNodeId, FlowAdvertCodec.decode(message.payload()));
                 }
             }
             case KEEPALIVE_ACK -> {

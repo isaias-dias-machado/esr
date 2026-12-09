@@ -177,7 +177,7 @@ public class Main {
             throw new RuntimeException(e);
         }
 
-        OverlayWiring overlay = OverlayWiring.start(selfId, scenario, config);
+        OverlayWiring overlay = OverlayWiring.start(selfId, scenario, config, Set.of());
         Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(selfId), "ott-shutdown"));
 
         // The messenger's threads are virtual (daemon) threads and do not keep
@@ -226,6 +226,7 @@ public class Main {
      * tlaplus/spec.tla run for real.
      */
     private record OverlayWiring(RoutingNode node,
+                                 FlowRegistry flowRegistry,
                                  TcpControlMessenger messenger,
                                  RealScheduler scheduler,
                                  UdpDataTransport dataChannel,
@@ -234,9 +235,12 @@ public class Main {
         /**
          * Purpose: build, start and log one node's overlay wiring.
          *
-         * @param config every timer of this process (read from the env)
+         * @param config    every timer of this process (read from the env)
+         * @param ownedFlows the flow ids this node serves (server mode;
+         *                   empty for relays and clients) — announced to the
+         *                   overlay so any node can map a flow to its server
          */
-        static OverlayWiring start(int selfId, Scenario scenario, OttConfig config) {
+        static OverlayWiring start(int selfId, Scenario scenario, OttConfig config, Set<String> ownedFlows) {
             RoutingTable routingTable = RoutingTable.from(scenario, selfId);
             System.out.println(routingTable);
 
@@ -249,11 +253,20 @@ public class Main {
             RoutingNode node = new RoutingNode(selfId, topology, overlayTransport, scheduler, config.routing());
             overlayTransport.bind(node.liveness(), node.costs());
 
+            // The flow layer shares the routing channel: the registry maps
+            // flow names to owning servers (its own flows + the ANNOUNCE
+            // adverts it learns), and re-announces its full view every
+            // period — M3's first half.
+            FlowRegistry flowRegistry = new FlowRegistry(selfId, ownedFlows, overlayTransport, scheduler,
+                    node.table(), node.liveness(), config.routing().routingPeriodMillis());
+            node.setFlowLayerListener(flowRegistry::onFlowMessage);
+
             // The demo's most important evidence: the per-server trees (parent
-            // and children), logged when they change rather than every period.
+            // and children) plus the flow→server view, logged when they change
+            // rather than every period.
             AtomicReference<String> lastTree = new AtomicReference<>("");
             scheduler.scheduleAtFixedRate(config.treeLogPeriodMillis(), () ->
-                    logTreeIfChanged(selfId, node, topology, lastTree));
+                    logTreeIfChanged(selfId, node, topology, flowRegistry, lastTree));
 
             // The data channel shares the scenario port (UDP) and asks the
             // control channel whether a neighbour's link is up before sending.
@@ -274,8 +287,9 @@ public class Main {
 
             messenger.start();
             node.start();
+            flowRegistry.start();
             dataChannel.start();
-            return new OverlayWiring(node, messenger, scheduler, dataChannel, datagramsByNeighbour);
+            return new OverlayWiring(node, flowRegistry, messenger, scheduler, dataChannel, datagramsByNeighbour);
         }
 
         /**
@@ -286,6 +300,7 @@ public class Main {
         void shutdown(int selfId) {
             logNode(selfId, "shutting down: sending GOODBYE to neighbours");
             node.stopGracefully(); // cancels the ticks; unregister closes the messenger (GOODBYE)
+            flowRegistry.stop();
             dataChannel.close();
             scheduler.close();
             logNode(selfId, "shutting down: datagrams received per neighbour " + datagramsByNeighbour);
@@ -300,12 +315,13 @@ public class Main {
     }
 
     /**
-     * Purpose: print the per-server routing trees — path, cost, parent and
-     * children (the professor's most-wanted evidence) — when they change,
-     * so the log stays sparse while every reroute is visible.
+     * Purpose: print the per-server routing trees (path, cost, parent and
+     * children — the professor's most-wanted evidence) plus the flow→server
+     * view, when they change, so the log stays sparse while every reroute
+     * and every learned flow is visible.
      */
     private static void logTreeIfChanged(int selfId, RoutingNode node, Topology topology,
-                                         AtomicReference<String> lastTree) {
+                                        FlowRegistry flowRegistry, AtomicReference<String> lastTree) {
         StringBuilder snapshot = new StringBuilder();
         for (int server : topology.servers().stream().sorted().toList()) {
             snapshot.append("server ").append(server).append(": ");
@@ -319,6 +335,10 @@ public class Main {
             snapshot.append("; ");
         }
         snapshot.append("alive ").append(node.liveness().aliveNeighbours());
+        Map<String, Integer> flowView = flowRegistry.currentView();
+        if (!flowView.isEmpty()) {
+            snapshot.append("; flows ").append(flowView);
+        }
         String current = snapshot.toString();
         String previous = lastTree.getAndSet(current);
         if (!current.equals(previous)) {
@@ -388,7 +408,8 @@ public class Main {
                                          OverlaySpec overlaySpec, OttConfig config) throws Exception {
         if (overlaySpec != null) {
             OverlayWiring overlay =
-                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config);
+                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config,
+                            ownedFlows.keySet());
             Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
                     "ott-shutdown"));
             System.out.printf("server: joined the overlay as node %d (scenario port %d)%n",
@@ -476,7 +497,7 @@ public class Main {
         // too (the data path stays direct until the M3 forwarding milestone).
         if (overlaySpec != null) {
             OverlayWiring overlay =
-                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config);
+                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config, Set.of());
             Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
                     "ott-shutdown"));
             System.out.printf("client: joined the overlay as node %d (scenario port %d)%n",

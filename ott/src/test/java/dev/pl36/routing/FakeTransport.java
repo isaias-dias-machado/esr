@@ -13,13 +13,15 @@ import java.util.Random;
  * The in-JVM overlay transport for tests: synchronous message passing
  * between RoutingNodes plus per-link fault policies (G7).
  *
- * <p>Purpose: deliver HELLO/GOODBYE signals and RouteAdverts between
+ * <p>Purpose: deliver HELLO/GOODBYE signals and overlay messages between
  * registered nodes, deterministically. Connection signals are RELIABLE
  * (a TCP connection event is not a datagram); fault policies apply to
- * RouteAdverts only — drop, delay (reordering, via the FakeClock), and
- * duplication, all driven by a SEEDED Random so every G7 scenario is
- * reproducible. A send to an unregistered node vanishes (a crashed
- * process is silent).</p>
+ * every OTHER overlay message — RouteAdverts, FlowAdverts and the flow
+ * layer's later activation messages alike (the spec's Mensagens
+ * refinement covers every overlay message): drop, delay (reordering, via
+ * the FakeClock), and duplication, all driven by a SEEDED Random so every
+ * fault scenario is reproducible. A send to an unregistered node vanishes
+ * (a crashed process is silent).</p>
  *
  * <p>Invariants: one receiver per node id; registration order plus due
  * time fixes delivery order; the delivery log records everything that
@@ -99,13 +101,13 @@ public final class FakeTransport implements OverlayTransport {
     }
 
     /**
-     * Purpose: send a message (a RouteAdvert) under the link's fault
-     * policy. Delayed copies are scheduled on the FakeClock; the receiver
-     * is resolved at delivery time (a target that died mid-flight is
-     * silent).
+     * Purpose: send one overlay message under the link's fault policy —
+     * any message except a connection signal. Delayed copies are
+     * scheduled on the FakeClock; the receiver is resolved at delivery
+     * time (a target that died mid-flight is silent).
      */
     public void send(int fromNodeId, int toNodeId, Object message) {
-        if (!(message instanceof RouteAdvert advert)) {
+        if (message instanceof OverlaySignal) {
             deliver(fromNodeId, toNodeId, message);
             return;
         }
@@ -124,11 +126,11 @@ public final class FakeTransport implements OverlayTransport {
                         + (policy.jitterMillis() <= 0 ? 0 : random.nextLong(policy.jitterMillis() + 1));
             }
             if (delay <= 0) {
-                deliver(fromNodeId, toNodeId, advert);
+                deliver(fromNodeId, toNodeId, message);
             } else {
                 scheduler.scheduleOnce(delay, () -> {
                     if (isRegistered(toNodeId)) {
-                        deliver(fromNodeId, toNodeId, advert);
+                        deliver(fromNodeId, toNodeId, message);
                     }
                 });
             }

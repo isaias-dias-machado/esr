@@ -6,6 +6,7 @@ import dev.pl36.routing.api.Scheduler;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * One overlay node's routing brain: the periodic LearnPath + the
@@ -47,6 +48,7 @@ public final class RoutingNode {
     private final LatencyCostService costs;
     private final Set<Integer> knownServers;
     private Scheduler.TaskHandle tickHandle;
+    private BiConsumer<Integer, Object> flowLayerListener;
     private boolean running;
 
     public RoutingNode(int selfId, Topology topology, OverlayTransport transport, Scheduler scheduler) {
@@ -182,7 +184,27 @@ public final class RoutingNode {
             liveness.noteHeard(fromNodeId); // the advert IS the heartbeat
             adverts.store(fromNodeId, advert);
             recomputeAndInstall(); // event-driven speedup; the tick is the guarantee
+            return;
         }
+        // Everything else is the flow layer's business (the transport
+        // adapter passes ANNOUNCE and friends straight through, decoded):
+        // FlowAdverts today, the M3 activation messages next.
+        BiConsumer<Integer, Object> listener = flowLayerListener;
+        if (listener != null) {
+            listener.accept(fromNodeId, message);
+        }
+    }
+
+    /**
+     * Purpose: register the flow layer's receiver of NON-routing overlay
+     * messages (FlowAdverts, later the activation messages of the M3
+     * forwarding milestone) — the flow layer shares the routing channel,
+     * as the transport adapter's pass-through already anticipates. The
+     * listener runs on the transport's delivery threads; its seams must
+     * be synchronized.
+     */
+    public synchronized void setFlowLayerListener(BiConsumer<Integer, Object> listener) {
+        this.flowLayerListener = listener;
     }
 
     /**
