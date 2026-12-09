@@ -214,6 +214,43 @@ class FlowForwarderTest {
     }
 
     @Test
+    void ownerDeathSwapsTheFlowToTheSurvivingServer() {
+        // Two servers announce the SAME flow id: the registry deterministically
+        // picks the smallest while both live; when the owner dies its claims
+        // vanish (routability) and the client's next refresh walks the
+        // surviving server's tree — content failover across servers.
+        OverlayWorld world = new OverlayWorld(TopologyFixtures.fiveS2(),
+                Map.of(1, Map.of(MOVIE, MOVIE_FILE),
+                        5, Map.of(MOVIE, MOVIE_FILE)), FRAME_PERIOD);
+        FrameRecorder client = new FrameRecorder();
+        world.forwarder(3).setFrameHandler(MOVIE, client);
+        world.forwarder(3).want(MOVIE);
+        world.clock.advanceTo(3_000);
+
+        assertEquals(java.util.Optional.of(1), world.registry(3).serverOf(MOVIE),
+                "while both servers live, the smallest id owns the flow");
+        assertEquals(Optional.of(FlowEntry.local(MOVIE, List.of(2))),
+                world.forwarder(1).entryFor(MOVIE), "server 1 serves the flow");
+        assertTrue(world.forwarder(5).entryFor(MOVIE).isEmpty(),
+                "the losing claim runs no source while it wins nothing");
+        long framesFromServer1 = world.dataSends(1, 2);
+        assertTrue(framesFromServer1 > 0, "frames flow from server 1 via relay 2");
+
+        world.crash(1); // the owner dies mid-stream
+        world.clock.advanceTo(3_000 + livenessTimeout() + 6 * period());
+
+        assertEquals(java.util.Optional.of(5), world.registry(3).serverOf(MOVIE),
+                "the dead owner's claims vanished — the surviving server owns the flow");
+        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 5,
+                List.of(3), FlowEntry.State.ACTIVE)),
+                world.forwarder(4).entryFor(MOVIE),
+                "the client's periodic refresh rebuilt the path on server 5's tree");
+        assertEquals(Optional.of(FlowEntry.local(MOVIE, List.of(4))),
+                world.forwarder(5).entryFor(MOVIE), "server 5 now serves the flow");
+        assertTrue(world.dataSends(5, 4) > 0, "frames now flow from server 5 via relay 4");
+    }
+
+    @Test
     void framesHopTheTreeToTheClientWithNoGaps() {
         OverlayWorld world = new OverlayWorld(TopologyFixtures.line3(),
                 Map.of(3, Map.of(MOVIE, MOVIE_FILE)), FRAME_PERIOD);
