@@ -49,6 +49,33 @@ professor sobre a periodicidade do flood):
     às definições da instância com "<-" (ver acima).
   - MinDist devolve Infinity quando não há caminho (nó inalcançável) —
     é isso que acontece quando um nó preto morre.
+
+Implementação no ott (refinamentos documentados — o spec fica como está):
+  - Detetor de falhas: `alive` aqui é global e instantâneo; no código é
+    LOCAL e limitado no tempo. HELLO (redial) = JoinNode de volta FRESH;
+    GOODBYE (saída graciosa) = deteção imediata, mais forte que o
+    KillNode silencioso do spec; silêncio além de um timeout de
+    KEEPALIVEs = KillNode detetado. Um nó só conhece a vida dos vizinhos
+    DIRETOS: o interior de um caminho oferecido é confiado ao anúncio do
+    vizinho, e a staleness corrige-se por cascata (uma ronda de flood
+    por salto). A convergência vira: timeout de deteção + O(diâmetro)
+    rondas de flood.
+  - Pesos: weights é o output de um serviço de latência — timestamp em
+    cada mensagem periódica (todos os nós correm no mesmo kernel,
+    localhost ou o container CORE, logo o atraso one-way é diretamente
+    medível), EWMA, quantização nos buckets de WeightRange COM histerese
+    (dois limiares, para um link ruidoso não oscilar de bucket).
+    EdgeFault/HealEdge nunca são ações do código: são o ambiente — no
+    CORE, subir a latência troca a rota, baixá-la restaura.
+  - Por fluxo: o spec guarda um caminho por nó (anycast ao streamer mais
+    próximo); o código replica o flood por servidor de origem (anúncio
+    marcado com o servidor): paths[n][servidor], e Destinations do
+    FlowEntry = filhos reverse-path (vizinhos cujo anúncio me tem como
+    s[2]). Cada cópia é este algoritmo com os mesmos inputs — a prova
+    transfere-se por composição; não se re-modela.
+  - Os orçamentos (nodeFaults/edgeFaults) são artefactos do TLC: nunca
+    existem no código. A topologia (Edges) é constante: criar/remover
+    ligações está fora do modelo.
 *)
 \* ---------------- Static graph (constants: never change during a run) ----
 CONSTANTS
