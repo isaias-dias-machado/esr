@@ -11,10 +11,10 @@ import dev.pl36.routing.RoutingConfig;
  *
  * <p>Purpose: hold the composition of the routing timers
  * ({@link RoutingConfig}), the TCP-messenger timers
- * ({@link MessengerConfig}), the routing-tree log period and the default
- * frame rate (the {@code --fps} flag still wins over the env var). The
- * full list, with defaults, is printed by the CLI help
- * ({@code ott} with no/bad arguments).</p>
+ * ({@link MessengerConfig}), the routing-tree log period, the flow-layer
+ * interest timeout and the default frame rate (the {@code --fps} flag
+ * still wins over the env var). The full list, with defaults, is printed
+ * by the CLI help ({@code ott} with no/bad arguments).</p>
  *
  * <p>Invariants: an unset or empty variable means the default; a set
  * variable must parse (positive milliseconds/integer, or a strictly
@@ -28,10 +28,19 @@ import dev.pl36.routing.RoutingConfig;
 public record OttConfig(RoutingConfig routing,
                         MessengerConfig messenger,
                         long treeLogPeriodMillis,
+                        long flowInterestTimeoutMillis,
                         int framesPerSecond) {
 
     /** Default tree-log period: how often node modes snapshot the routing trees. */
     public static final long DEFAULT_TREE_LOG_PERIOD_MILLIS = 1_000;
+
+    /**
+     * Default interest timeout: how long a per-flow entry lives without a
+     * client refresh before the sweep removes it — comfortably above the
+     * liveness timeout (2000 ms), so a healing partition re-establishes
+     * interest before the sweep could confuse it with a dead one.
+     */
+    public static final long DEFAULT_FLOW_INTEREST_TIMEOUT_MILLIS = 3_000;
 
     /** Default frame rate of the streamed videos (the ProgEx value). */
     public static final int DEFAULT_FPS = 10;
@@ -59,6 +68,7 @@ public record OttConfig(RoutingConfig routing,
                         envMillis("OTT_HANDSHAKE_TIMEOUT_MILLIS", MessengerConfig.DEFAULTS.handshakeTimeoutMillis()),
                         envMillis("OTT_GOODBYE_FLUSH_MILLIS", MessengerConfig.DEFAULTS.goodbyeFlushMillis())),
                 envMillis("OTT_TREE_LOG_PERIOD_MILLIS", DEFAULT_TREE_LOG_PERIOD_MILLIS),
+                envMillis("OTT_FLOW_INTEREST_TIMEOUT_MILLIS", DEFAULT_FLOW_INTEREST_TIMEOUT_MILLIS),
                 (int) envMillis("OTT_FPS", DEFAULT_FPS));
     }
 

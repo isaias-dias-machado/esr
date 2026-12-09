@@ -99,7 +99,8 @@ public final class ControlMessengerOverlayTransport implements OverlayTransport,
         // no-op by design (see class javadoc)
     }
 
-    /** {@inheritDoc} — encodes RouteAdverts and FlowAdverts; OverlaySignals never travel this way. */
+    /** {@inheritDoc} — encodes RouteAdverts, FlowAdverts and the activation
+     *  records; OverlaySignals never travel this way. */
     @Override
     public void send(int fromNodeId, int toNodeId, Object message) {
         if (message instanceof RouteAdvert advert) {
@@ -109,6 +110,12 @@ public final class ControlMessengerOverlayTransport implements OverlayTransport,
         } else if (message instanceof FlowAdvert advert) {
             messenger.send(toNodeId, new ControlMessage(
                     MessageType.ANNOUNCE, 0, null, FlowAdvertCodec.encode(advert)));
+        } else if (message instanceof WantFlow want) {
+            messenger.send(toNodeId, new ControlMessage(
+                    MessageType.WANT_FLOW, 0, want.flowId(), ""));
+        } else if (message instanceof LeaveFlow leave) {
+            messenger.send(toNodeId, new ControlMessage(
+                    MessageType.LEAVE_FLOW, 0, leave.flowId(), ""));
         }
     }
 
@@ -132,6 +139,18 @@ public final class ControlMessengerOverlayTransport implements OverlayTransport,
                 noteHeard(fromNodeId);
                 if (receiver != null) {
                     receiver.onMessage(fromNodeId, FlowAdvertCodec.decode(message.payload()));
+                }
+            }
+            case WANT_FLOW -> {
+                noteHeard(fromNodeId);
+                if (receiver != null && message.flowId() != null) {
+                    receiver.onMessage(fromNodeId, new WantFlow(message.flowId()));
+                }
+            }
+            case LEAVE_FLOW -> {
+                noteHeard(fromNodeId);
+                if (receiver != null && message.flowId() != null) {
+                    receiver.onMessage(fromNodeId, new LeaveFlow(message.flowId()));
                 }
             }
             case KEEPALIVE_ACK -> {

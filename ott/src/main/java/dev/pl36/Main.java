@@ -130,6 +130,7 @@ public class Main {
               OTT_HANDSHAKE_TIMEOUT_MILLIS=5000        net: how long a peer may take to answer HELLO
               OTT_GOODBYE_FLUSH_MILLIS=500             net: how long close() waits for GOODBYEs to leave
               OTT_TREE_LOG_PERIOD_MILLIS=1000          node modes: how often the routing-tree snapshot is logged
+              OTT_FLOW_INTEREST_TIMEOUT_MILLIS=3000    flow layer: unrefreshed per-flow entry lifetime (sweep)
               OTT_FPS=10                              streaming: default frame rate (--fps wins)
             """;
 
@@ -227,6 +228,7 @@ public class Main {
      */
     private record OverlayWiring(RoutingNode node,
                                  FlowRegistry flowRegistry,
+                                 FlowForwarder flowForwarder,
                                  TcpControlMessenger messenger,
                                  RealScheduler scheduler,
                                  UdpDataTransport dataChannel,
@@ -259,7 +261,18 @@ public class Main {
             // period — M3's first half.
             FlowRegistry flowRegistry = new FlowRegistry(selfId, ownedFlows, overlayTransport, scheduler,
                     node.table(), node.liveness(), config.routing().routingPeriodMillis());
-            node.setFlowLayerListener(flowRegistry::onFlowMessage);
+            // The M3 data plane's state machine: activations travel upstream
+            // through it (WANT_FLOW/LEAVE_FLOW), per-flow entries live here.
+            FlowForwarder flowForwarder = new FlowForwarder(selfId, flowRegistry, node.table(),
+                    node.liveness(), overlayTransport, scheduler,
+                    config.routing().routingPeriodMillis(), config.flowInterestTimeoutMillis());
+            node.setFlowLayerListener((fromNodeId, message) -> {
+                if (message instanceof FlowAdvert) {
+                    flowRegistry.onFlowMessage(fromNodeId, message);
+                } else {
+                    flowForwarder.onFlowMessage(fromNodeId, message);
+                }
+            });
 
             // The demo's most important evidence: the per-server trees (parent
             // and children) plus the flow→server view, logged when they change
@@ -288,8 +301,10 @@ public class Main {
             messenger.start();
             node.start();
             flowRegistry.start();
+            flowForwarder.start();
             dataChannel.start();
-            return new OverlayWiring(node, flowRegistry, messenger, scheduler, dataChannel, datagramsByNeighbour);
+            return new OverlayWiring(node, flowRegistry, flowForwarder, messenger, scheduler,
+                    dataChannel, datagramsByNeighbour);
         }
 
         /**
@@ -301,6 +316,7 @@ public class Main {
             logNode(selfId, "shutting down: sending GOODBYE to neighbours");
             node.stopGracefully(); // cancels the ticks; unregister closes the messenger (GOODBYE)
             flowRegistry.stop();
+            flowForwarder.stop();
             dataChannel.close();
             scheduler.close();
             logNode(selfId, "shutting down: datagrams received per neighbour " + datagramsByNeighbour);
@@ -502,6 +518,14 @@ public class Main {
                     "ott-shutdown"));
             System.out.printf("client: joined the overlay as node %d (scenario port %d)%n",
                     overlaySpec.nodeId(), overlaySpec.scenario().port());
+            // The overlay data plane's activation: the per-flow entries build
+            // along the routing tree (until P4 wires the frames, the direct
+            // path below keeps streaming).
+            for (String flowId : wantedFlows) {
+                overlay.flowForwarder().want(flowId);
+            }
+            System.out.printf("client: activated flows %s over the overlay (refreshed every %d ms)%n",
+                    wantedFlows, config.routing().routingPeriodMillis());
         }
 
         UdpDataChannel channel = new UdpDataChannel(listenPort, Map.of());

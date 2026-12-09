@@ -22,6 +22,7 @@ services:
       - OTT_HANDSHAKE_TIMEOUT_MILLIS=5000
       - OTT_GOODBYE_FLUSH_MILLIS=500
       - OTT_TREE_LOG_PERIOD_MILLIS=1000
+      - OTT_FLOW_INTEREST_TIMEOUT_MILLIS=3000
       - OTT_FPS=10
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
@@ -53,6 +54,7 @@ services:
       - OTT_HANDSHAKE_TIMEOUT_MILLIS=5000
       - OTT_GOODBYE_FLUSH_MILLIS=500
       - OTT_TREE_LOG_PERIOD_MILLIS=1000
+      - OTT_FLOW_INTEREST_TIMEOUT_MILLIS=3000
       - OTT_FPS=10
     volumes:
       - ./volume:/volume

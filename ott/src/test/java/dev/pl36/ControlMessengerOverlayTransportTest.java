@@ -77,7 +77,7 @@ class ControlMessengerOverlayTransportTest {
     }
 
     @Test
-    void foreignControlMessagesPassThroughAndRefresh() {
+    void wantFlowDecodesToTheFlowLayerRecordAndRefreshes() {
         NodeSide a = nodeSide(1, 2);
         NodeSide b = nodeSide(2, 1);
         a.messenger().wire(b.messenger());
@@ -86,9 +86,9 @@ class ControlMessengerOverlayTransportTest {
 
         a.messenger().send(2, new ControlMessage(MessageType.WANT_FLOW, 7, "movie.Mjpeg", "25000"));
 
-        ControlMessage passed = (ControlMessage) b.received().get(0);
-        assertEquals(MessageType.WANT_FLOW, passed.type());
-        assertEquals("movie.Mjpeg", passed.flowId());
+        WantFlow passed = (WantFlow) b.received().get(0);
+        assertEquals("movie.Mjpeg", passed.flowId(),
+                "WANT_FLOW decodes to the flow layer's record, like ROUTE_ADVERT and ANNOUNCE");
         assertTrue(b.liveness().isAlive(1), "any control message refreshes liveness");
     }
 }
