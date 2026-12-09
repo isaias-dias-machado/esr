@@ -45,7 +45,10 @@
 #     `client index % server count`, so with two servers the clients split
 #     across them (case 8 of the test matrix);
 #   - server 0 serves movie.Mjpeg + movie2.Mjpeg, every further server
-#     serves movie3.Mjpeg + movie4.Mjpeg (distinct flow ids everywhere).
+#     serves movie3.Mjpeg + movie4.Mjpeg PLUS movie.Mjpeg — the redundant
+#     flow, announced by both servers: while both live the registry picks
+#     the smallest id as owner (server 0), and on the owner's death the
+#     surviving claim takes over automatically (runbook case 9).
 #
 # Relay nodes run the real overlay process now: node mode (`ott <id>
 # <scenario>`) keeps the neighbour mesh alive with redial and HELLO/GOODBYE
@@ -172,11 +175,20 @@ index_of() {  # index_of <wanted> <candidate> ... — position in the list, or f
 server_videos() {  # server_videos <server index> — the --video flags
     case "$1" in
         0) echo "resorces/movie.Mjpeg resorces/movie2.Mjpeg" ;;
-        *) echo "resorces/movie3.Mjpeg resorces/movie4.Mjpeg" ;;
+        # The redundant flow: same content, same flow id, announced by both
+        # servers — the cross-server failover of runbook case 9.
+        *) echo "resorces/movie3.Mjpeg resorces/movie4.Mjpeg resorces/movie.Mjpeg" ;;
     esac
 }
 
-server_flows() {  # server_flows <server index> — the flow ids those videos carry
+server_announces() {  # server_announces <server index> — the flow ids it owns
+    case "$1" in
+        0) echo "movie.Mjpeg movie2.Mjpeg" ;;
+        *) echo "movie3.Mjpeg movie4.Mjpeg movie.Mjpeg (redundant)" ;;
+    esac
+}
+
+server_flows() {  # server_flows <server index> — the flows its clients ask for
     case "$1" in
         0) echo "movie.Mjpeg movie2.Mjpeg" ;;
         *) echo "movie3.Mjpeg movie4.Mjpeg" ;;
@@ -309,7 +321,7 @@ start_node() {  # start_node <n> <id> — start one node according to its YAML r
                 tail -20 "$(log_file "$n" "$id")" >&2
                 exit 1
             fi
-            echo "node $id ($role): started, control 127.0.0.1:$control, owns $(server_flows "$server_index"); overlay node $id (anchors its tree)"
+            echo "node $id ($role): started, control 127.0.0.1:$control, owns $(server_announces "$server_index"); overlay node $id (anchors its tree)"
             ;;
         client)
             local client_index listen server_index control overlay_port overlay_addr

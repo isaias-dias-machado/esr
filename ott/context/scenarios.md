@@ -181,8 +181,10 @@ standalone direct path; overlay clients never use it), client `c` gets
 listen port `25010+c` (same — overlay clients receive on the scenario
 port) and requests its flows from the server with index
 `c % server-count`, so scenario 3's five clients split 3/2 across its two
-servers. Server 0 serves `movie.Mjpeg` + `movie2.Mjpeg`, the second server
-serves `movie3.Mjpeg` + `movie4.Mjpeg`. Every node runs the real overlay
+servers. Server 0 serves `movie.Mjpeg` + `movie2.Mjpeg`; the second server
+serves `movie3.Mjpeg` + `movie4.Mjpeg` and ALSO announces `movie.Mjpeg` —
+the redundant flow, owned by server 0 (smallest id) while both live and
+taken over by the second server on the owner's death (case 9). Every node runs the real overlay
 process: relays in node mode (`ott <id> <scenario>`), servers and clients
 with `--node-id <id> --scenario <yaml>`. The data plane rides the overlay
 (M3): activations build the per-flow entries
@@ -202,7 +204,8 @@ Cover at least:
 5. a client leaving mid-stream;
 6. an intermediate node killed mid-stream — alternative route;
 7. a server killed mid-stream — behaviour and recovery;
-8. two servers with two streams each — independent flow entries.
+8. two servers with two streams each — independent flow entries;
+9. a redundant flow announced by both servers — cross-server failover.
 
 ## Localhost runbook — the 8-case matrix
 
@@ -220,7 +223,8 @@ each node's own log lines.
 | 5 | client leaves mid-stream | 1 | `S up 1`; `S kill 1 3`; `S logs 1 2`; `S status 1` | node 3 dies abruptly; node 2 keeps receiving; server drops the destination from the flow entry |
 | 6 | intermediate node killed | 2 | `S up 2`; `S kill 2 1`; `S logs 2 4` | relay 1 is a real overlay node now: `kill` works, and its neighbours log `neighbour 1 lost: connection closed by the peer` (`stop` instead of `kill` logs `left: GOODBYE received` — the contrast is visible in the neighbours' own logs). Note the topology: killing relay 1 isolates the server (node 0's only link), i.e. scenario 2 demonstrates *no* alternative route — the honest case. The real data-plane failover lives on scenario 3: `S up 3; S kill 3 7` — client 9 watches server 1's movies THROUGH server 6's node, loses a handful of frames (`GAP flow=movie.Mjpeg expected=151 received=154 (lost 3 frame(s))`) and resumes on the alternative path `9-6-5-3-2-1`: server 6's node logs `neighbour 7 lost: connection closed by the peer` and its forward origin moves from 7 to 5, relay 5's destinations grow to `[6, 11]` |
 | 7 | server killed | 2 | `S up 2`; `S kill 2 0`; `S logs 2 4`; `S status 2`; `S start 2 0` | clients stay up and the stream freezes (the server's flows vanish from the overlay as its routes clear — the registry's routability rule). Recovery needs ONLY the server back: `S start 2 0` and the clients' periodic refresh re-activates the flows automatically, no client restarts. The restarted source begins a new sequence series at 0, which the sink drops as late packets until it passes the old watermark, so the client's frame lines continue at the old sequence numbers — no GAP, just a freeze of a few seconds |
-| 8 | two servers, two streams each | 3 | `S up 3`; `S logs 3 4`; `S logs 3 8`; `S status 3` | server 1 owns `movie`+`movie2`, server 6 owns `movie3`+`movie4`; clients 4/9/11 watch server 1's flows, clients 8/10 watch server 6's — four independent flow entries at once |
+| 8 | two servers, two streams each | 3 | `S up 3`; `S logs 3 4`; `S logs 3 8`; `S status 3` | server 1 owns `movie`+`movie2`, server 6 owns `movie3`+`movie4` (and also announces `movie`, losing the deterministic tie while server 1 lives — the redundant flow of case 9); clients 4/9/11 watch server 1's flows, clients 8/10 watch server 6's — four independent flow entries at once |
+| 9 | redundant flow, owner killed | 3 | `S up 3`; `S kill 3 1`; `S logs 3 4` | kill -9 server 1 mid-stream: the redundant flow `movie.Mjpeg` (announced by BOTH servers) swaps owner automatically — every node's tree log flips `flows {movie.Mjpeg=1,...}` to `flows {movie.Mjpeg=6,...}`, server 6's entry gains the swapped clients (`movie.Mjpeg: ... Destinations: [5, 9]`), and its clients keep streaming (a GAP of a few seconds while the new source's sequence passes the old watermark). The exclusive `movie2.Mjpeg` freezes with its owner — the contrast in one kill. Recovery of the exclusive flow is case 7's restart |
 
 Always `S down <n>` between cases — scenarios share the client/server port
 ranges and logs would blur.
