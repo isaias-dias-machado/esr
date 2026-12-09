@@ -60,13 +60,15 @@ Implementação no ott (refinamentos documentados — o spec fica como está):
     vizinho, e a staleness corrige-se por cascata (uma ronda de flood
     por salto). A convergência vira: timeout de deteção + O(diâmetro)
     rondas de flood.
-  - Pesos: weights é o output de um serviço de latência — timestamp em
-    cada mensagem periódica (todos os nós correm no mesmo kernel,
-    localhost ou o container CORE, logo o atraso one-way é diretamente
-    medível), EWMA, quantização nos buckets de WeightRange COM histerese
-    (dois limiares, para um link ruidoso não oscilar de bucket).
-    EdgeFault/HealEdge nunca são ações do código: são o ambiente — no
-    CORE, subir a latência troca a rota, baixá-la restaura.
+  - Pesos: weights é o output de um serviço de latência — RTT por
+    sonda/eco (ping): cada mensagem periódica leva o timestamp
+    (nanoTime) do remetente e o receptor responde de imediato com o
+    eco; o RTT usa apenas o relógio de quem mede. EWMA, quantização nos
+    buckets de WeightRange COM histerese (dois limiares, para um link
+    ruidoso não oscilar de bucket), limiares sobre a estimativa
+    one-way = RTT/2. EdgeFault/HealEdge nunca são ações do código: são
+    o ambiente — no CORE, subir a latência troca a rota, baixá-la
+    restaura.
   - Por fluxo: o spec guarda um caminho por nó (anycast ao streamer mais
     próximo); o código replica o flood por servidor de origem (anúncio
     marcado com o servidor): paths[n][servidor], e Destinations do
