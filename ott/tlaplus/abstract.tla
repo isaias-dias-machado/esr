@@ -16,9 +16,10 @@ professor sobre a periodicidade do flood):
     "melhor de sempre"), para que as distâncias possam piorar de volta à
     verdade quando um nó preto morre ou um peso muda.
   - Falhas a tolerar: morte de nós (a cor "branca" é a variável alive),
-    regresso/junção de nós (JoinNode) e mudanças de pesos/latências.
-    Para o TLC as falhas são limitadas por um orçamento: MaxFaults é o
-    número máximo de falhas por comportamento, gasto pela variável faults.
+    regresso/junção de nós (JoinNode) e falhas de aresta (EdgeFault: o
+    peso da aresta passa a MaxWeight). Para o TLC as falhas são
+    limitadas por orçamentos separados: MaxNodeFaults (gasto pela
+    variável nodeFaults) e MaxEdgeFaults (gasto pela variável edgeFaults).
   - O oráculo (BestPaths/MinDist) avalia contra os valores ATUAIS de alive
     e weights: o oráculo partilha o modelo de falhas, senão nenhuma rota
     real conseguida satisfazê-lo.
@@ -37,9 +38,11 @@ CONSTANTS
     NodeIDs,
          BlackNodes,
          Edges,
-    \* Fault budget per behaviour (verification bound, not system state):
-    \* every fault action spends one unit of the variable `faults`.
-         MaxFaults
+    \* Fault budgets per behaviour (verification bounds, not system
+    \* state): node faults (kill/join) spend nodeFaults; edge faults
+    \* (weight jumps to MaxWeight) spend edgeFaults.
+         MaxNodeFaults,
+         MaxEdgeFaults
 
 
 \* --- The 6-node default instance (what abstract.cfg binds the constants
@@ -58,6 +61,9 @@ Edges6 ==
 
 WeightRange == { 1, 2, 3 }
 
+\* The heaviest weight an edge can carry — where EdgeFault pushes it.
+MaxWeight == CHOOSE w \in WeightRange: \A x \in WeightRange: w >= x
+
 EdgeType == [from:NodeIDs, to:NodeIDs, w:WeightRange ]
 
 \* The constants must be well-formed for the definitions below to make sense.
@@ -65,7 +71,7 @@ ASSUME /\ BlackNodes \subseteq NodeIDs
        /\ \A e \in Edges: /\ { e.from, e.to } \subseteq NodeIDs
                           /\ e.from # e.to
                           /\ e.w \in WeightRange
-       /\ MaxFaults \in Nat
+       /\ MaxNodeFaults \in Nat /\ MaxEdgeFaults \in Nat
 
 Color(n) == IF n \in BlackNodes THEN "black" ELSE "grey"
 
@@ -79,11 +85,13 @@ EdgeSet == { { e.from, e.to } : e \in Edges }
 \* paths[n]   : the path node n currently believes best; <<>> = "none yet".
 \* alive[n]   : FALSE is the "white"/dead node (cannot forward or receive).
 \* weights[e] : CURRENT weight of undirected edge e \in EdgeSet.
-\* faults     : remaining fault budget. A MODELING ARTIFACT for TLC: it
-\*              bounds the adversary (faults provably stop once spent, so
-\*              the convergence claim needs no "faults eventually stop"
-\*              antecedent); it is NOT part of the real system state.
-VARIABLES paths, alive, weights, faults
+\* nodeFaults : remaining node-fault budget (kill/join). A MODELING
+\*              ARTIFACT for TLC, not system state.
+\* edgeFaults : remaining edge-fault budget (weight -> MaxWeight). A
+\*              MODELING ARTIFACT for TLC, not system state.
+\* Both bound the adversary: faults provably stop once spent, so the
+\* convergence claim needs no "faults eventually stop" antecedent.
+VARIABLES paths, alive, weights, nodeFaults, edgeFaults
 
 \* Sentinel meaning "no path exists". Must exceed every real path weight:
 \* a simple path has at most MaxLen - 1 edges of weight at most 3, and
@@ -135,7 +143,8 @@ TypeOK ==
   /\ paths \in [NodeIDs -> PathValues]
   /\ alive \in [NodeIDs -> BOOLEAN]
   /\ weights \in [EdgeSet -> WeightRange]
-  /\ faults \in 0 .. MaxFaults
+  /\ nodeFaults \in 0 .. MaxNodeFaults
+  /\ edgeFaults \in 0 .. MaxEdgeFaults
 
 
 \* ---------------- The contract --------------------------------------------
@@ -167,18 +176,21 @@ PostCondition ==
 \*              dist[n] = Infinity and paths[n] = <<>>. A black node just
 \*              re-derives dist[n] = 0 and paths[n] = <<n>>.
 \*              Saturation: Infinity + w = Infinity.
-\*   KillNode(n)     : fault (alive[n] /\ faults > 0): alive'[n] = FALSE,
-\*                     faults' = faults - 1; clearing the node's own
-\*                     entry is optional but tidy.
-\*   JoinNode(n)     : fault (~alive[n] /\ faults > 0): alive'[n] = TRUE,
-\*                     faults' = faults - 1, and a FRESH local state —
-\*                     a crashed process loses memory: paths'[n] = <<>>,
-\*                     dist'[n] = Infinity. Immediate, no k-round delay
-\*                     (the delay is an implementation narrative, not a
-\*                     correctness concern).
-\*   ChangeWeight(e) : fault (faults > 0): weights' =
-\*                     [weights EXCEPT ![e] = newW], faults' = faults - 1,
-\*                     for e \in EdgeSet, newW \in WeightRange.
+\*   KillNode(n)     : node fault (alive[n] /\ nodeFaults > 0):
+\*                     alive'[n] = FALSE, nodeFaults' = nodeFaults - 1;
+\*                     clearing the node's own entry is optional but tidy.
+\*   JoinNode(n)     : node fault (~alive[n] /\ nodeFaults > 0):
+\*                     alive'[n] = TRUE, nodeFaults' = nodeFaults - 1,
+\*                     and a FRESH local state — a crashed process loses
+\*                     memory: paths'[n] = <<>>, dist'[n] = Infinity.
+\*                     Immediate, no k-round delay (the delay is an
+\*                     implementation narrative, not a correctness
+\*                     concern).
+\*   EdgeFault(e)    : edge fault (edgeFaults > 0 /\ weights[e] # MaxWeight):
+\*                     weights' = [weights EXCEPT ![e] = MaxWeight],
+\*                     edgeFaults' = edgeFaults - 1. Edge faults only
+\*                     WORSEN; a "heal" back down is not modelled (the
+\*                     CORE restore demo is implementation behaviour).
 \* Fairness: WF on Flood(n) for every n — fault actions NEVER get
 \* fairness (the adversary is bounded, not fair).
 \* Claim once Init/Next exist: the budget makes "faults stop" automatic,
