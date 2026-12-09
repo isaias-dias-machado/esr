@@ -176,14 +176,19 @@ scripts/localhost-demo.sh logs <1|2|3> [id]     # tail one log, or all of them
 ```
 
 Port allocation inside the script (all on `127.0.0.1`; run scenarios one at a
-time — they share these ranges): server `s` gets control port `25001+s`,
-client `c` listens on `25010+c` and attaches to the server with index
+time — they share these ranges): server `s` gets control port `25001+s` (the
+standalone direct path; overlay clients never use it), client `c` gets
+listen port `25010+c` (same — overlay clients receive on the scenario
+port) and requests its flows from the server with index
 `c % server-count`, so scenario 3's five clients split 3/2 across its two
 servers. Server 0 serves `movie.Mjpeg` + `movie2.Mjpeg`, the second server
-serves `movie3.Mjpeg` + `movie4.Mjpeg`. Relay nodes run the real overlay
-process (`ott <id> <scenario>`: neighbour mesh with redial, HELLO/GOODBYE);
-data-plane forwarding (M3) is not wired yet, so relays carry no frames —
-their logs show the control-plane mesh.
+serves `movie3.Mjpeg` + `movie4.Mjpeg`. Every node runs the real overlay
+process: relays in node mode (`ott <id> <scenario>`), servers and clients
+with `--node-id <id> --scenario <yaml>`. The data plane rides the overlay
+(M3): activations build the per-flow entries
+(`{ Flow, Cost, Origin, Destinations, State }` logged on every change),
+relays forward frames hop by hop
+(`forward flow=... seq=... from X to [children]` — one copy per link).
 
 
 ## Suggested test matrix
@@ -202,19 +207,19 @@ Cover at least:
 ## Localhost runbook — the 8-case matrix
 
 Every case runs cold from here (`S` = `scripts/localhost-demo.sh`; run from
-`ott/`). Observations marked "needs M3" depend on overlay forwarding, which is
-not merged yet — the commands already work, the data-plane observation will
-change.
+`ott/`). The data plane rides the overlay: activations build the per-flow
+entries, relays forward frames hop by hop, and the observations below name
+each node's own log lines.
 
 | # | Case | Scenario | Commands | Observation to capture |
 |---|------|----------|----------|-------------------------|
 | 1 | one client, one stream | 1 | `S up 1 3`; `S logs 1 2` | node 2 logs `frame flow=movie.Mjpeg ...`; baseline |
-| 2 | two clients, same branch | 1 | `S up 1`; `S logs 1` | nodes 2 and 3 both receive behind relay 1; "no duplicate traffic over the shared prefix" needs M3 |
-| 3 | two clients, different branches | 2 | `S up 2`; `S logs 2 4`; `S logs 2 5` | nodes 4 and 5 receive over disjoint branches (0-1-2-4 vs 0-1-3-5); replication at the branch point needs M3 |
+| 2 | two clients, same branch | 1 | `S up 1`; `S logs 1` | nodes 2 and 3 both receive behind relay 1: its entry reads `Destinations: [2, 3]` and every `forward flow=...` line goes `from 0 to [2, 3]` — one copy per shared link, no duplicate traffic |
+| 3 | two clients, different branches | 2 | `S up 2`; `S logs 2 4`; `S logs 2 5` | nodes 4 and 5 receive over disjoint branches (0-1-2-4 vs 0-1-3-5); relay 1's entry reads `Destinations: [2, 3]` — replication at the branch point, one copy per branch |
 | 4 | client joins mid-stream | 1 | `S up 1 3`; while node 2 logs frames: `S start 1 3`; `S logs 1 3` | node 3 logs its first frame already mid-stream (high sequence number, gap-tolerant), the stream does not restart |
 | 5 | client leaves mid-stream | 1 | `S up 1`; `S kill 1 3`; `S logs 1 2`; `S status 1` | node 3 dies abruptly; node 2 keeps receiving; server drops the destination from the flow entry |
-| 6 | intermediate node killed | 2 | `S up 2`; `S kill 2 1`; `S logs 2 4` | relay 1 is a real overlay node now: `kill` works, and its neighbours log `neighbour 1 lost: connection closed by the peer` (`stop` instead of `kill` logs `left: GOODBYE received` — the contrast is visible in the neighbours' own logs). Data-plane failover still needs M3; note the topology: killing relay 1 isolates the server (node 0's only link), i.e. scenario 2 demonstrates *no* alternative route; use scenario 3's `5–6–7` triangle for a real failover (e.g. kill relay 5) |
-| 7 | server killed | 2 | `S up 2`; `S kill 2 0`; `S logs 2 4`; `S status 2` | clients stay up, log `client: control link to node 0 down`, and the stream freezes; recovery today means restarting server and clients (`S start` per node) — automatic recovery is future work |
+| 6 | intermediate node killed | 2 | `S up 2`; `S kill 2 1`; `S logs 2 4` | relay 1 is a real overlay node now: `kill` works, and its neighbours log `neighbour 1 lost: connection closed by the peer` (`stop` instead of `kill` logs `left: GOODBYE received` — the contrast is visible in the neighbours' own logs). Note the topology: killing relay 1 isolates the server (node 0's only link), i.e. scenario 2 demonstrates *no* alternative route — the honest case. The real data-plane failover lives on scenario 3: `S up 3; S kill 3 7` — client 9 watches server 1's movies THROUGH server 6's node, loses a handful of frames (`GAP flow=movie.Mjpeg expected=151 received=154 (lost 3 frame(s))`) and resumes on the alternative path `9-6-5-3-2-1`: server 6's node logs `neighbour 7 lost: connection closed by the peer` and its forward origin moves from 7 to 5, relay 5's destinations grow to `[6, 11]` |
+| 7 | server killed | 2 | `S up 2`; `S kill 2 0`; `S logs 2 4`; `S status 2`; `S start 2 0` | clients stay up and the stream freezes (the server's flows vanish from the overlay as its routes clear — the registry's routability rule). Recovery needs ONLY the server back: `S start 2 0` and the clients' periodic refresh re-activates the flows automatically, no client restarts. The restarted source begins a new sequence series at 0, which the sink drops as late packets until it passes the old watermark, so the client's frame lines continue at the old sequence numbers — no GAP, just a freeze of a few seconds |
 | 8 | two servers, two streams each | 3 | `S up 3`; `S logs 3 4`; `S logs 3 8`; `S status 3` | server 1 owns `movie`+`movie2`, server 6 owns `movie3`+`movie4`; clients 4/9/11 watch server 1's flows, clients 8/10 watch server 6's — four independent flow entries at once |
 
 Always `S down <n>` between cases — scenarios share the client/server port
@@ -223,11 +228,26 @@ ranges and logs would blur.
 ### CORE-only cases
 
 Two non-negotiables cannot be demonstrated on localhost (all nodes share
-`127.0.0.1`, links cannot be severed or re-weighted individually):
+`127.0.0.1`, links cannot be severed or re-weighted individually). The
+overlay machinery for both is wired (M3); only the CORE run remains.
+Underlay choice: `volume/tp2/tp2-underlay.xml` for scenarios 1–2 (the
+`-simple` variant has no `n17` — it is trimmed for scenario 3). Headless
+alternative to core-gui, verified in the container:
+`core-cli xml -f /volume/tp2/tp2-underlay.xml -s` opens and starts the
+session, and `vcmd -c /tmp/pycore.<session>/<node> -- <cmd>` runs inside
+any node; the checkout deploys with `target/classes` + the five Jackson/
+SnakeYAML jars (`resorces/` beside them).
 
-- **link failure** — CORE only: start scenario 1 or 2 on CORE, then
-  right-click one link → *disconnect* mid-stream and capture the client frame
-  logs around the event (needs M3 routing to survive it);
+- **link failure** — CORE only: start a scenario on CORE, then right-click
+  one link → *disconnect* mid-stream (or `core-cli link delete`) and
+  capture the client frame logs around the event: the overlay's TCP links
+  break, liveness detects EOF instantly, the messenger redials through the
+  OSPF-healed underlay path, and the client's periodic refresh
+  re-establishes the flows — expect a freeze, then resumption;
 - **routes updated as conditions change (FM-04)** — CORE only: change a
-  link's delay/bandwidth mid-run (right-click → configure) and observe the
-  flow rerouting; needs the metric-driven routing workstream.
+  link's delay mid-run (right-click → configure) and observe the flow
+  rerouting: the RTT-driven link costs are live — a one-way delay at or
+  above `OTT_LATENCY_HIGH_THRESHOLD_MILLIS` (default 100 ms) moves the
+  link to cost bucket 3 and the routes flip where an alternative exists
+  (scenario 3's client-9 paths are the showcase); the interest sweep then
+  garbage-collects the orphaned old path.
