@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -28,6 +30,25 @@ class MainFlagsTest {
         Map<String, List<String>> clientFlags = Main.parseFlags(new String[]{"client", "--listen", "25000"});
         assertEquals("25000", Main.singleValue(clientFlags, "listen", "25000"));
         assertEquals(List.of("movie.Mjpeg"), Main.wantedFlows(clientFlags));
+    }
+
+    @Test
+    void overlayParticipationFlagsGoTogether() {
+        // neither flag: standalone server/client, no overlay
+        assertNull(Main.OverlaySpec.from(Main.parseFlags(new String[]{"server"})));
+
+        // both flags: the process joins the overlay as that scenario node
+        Main.OverlaySpec spec = Main.OverlaySpec.from(Main.parseFlags(
+                new String[]{"server", "--node-id", "2", "--scenario", "resorces/cenario1-localhost.yaml"}));
+        assertEquals(2, spec.nodeId());
+        assertFalse(spec.scenario().nodes().isEmpty());
+
+        // one without the other is a usage error
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.OverlaySpec.from(Main.parseFlags(new String[]{"client", "--node-id", "3"})));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.OverlaySpec.from(Main.parseFlags(
+                        new String[]{"client", "--scenario", "resorces/cenario1-localhost.yaml"})));
     }
 
     @Test

@@ -115,6 +115,9 @@ public class Main {
                                                        request flows (default movie.Mjpeg) on the server's control
                                                        channel (default 127.0.0.1:25001), log frames/gaps on the
                                                        listen port (default 25000); --want is an alias of --flow
+              server/client --node-id <id> --scenario <file>   (both modes, optional)
+                                                       also join the routing overlay as scenario node <id>:
+                                                       servers anchor their own trees, clients join as leaves
             defaults: video=resorces/movie.Mjpeg flow=movie.Mjpeg fps=10 listen=25000 control=25001 dest=127.0.0.1:25000
             """;
 
@@ -153,70 +156,123 @@ public class Main {
         }
 
         int selfId = parseNodeId(args[0]);
-        Path scenarioPath = Path.of(args[1]);
-
         Scenario scenario;
         try {
-            scenario = ScenarioParser.parse(scenarioPath);
+            scenario = ScenarioParser.parse(Path.of(args[1]));
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
-        RoutingTable routingTable = RoutingTable.from(scenario, selfId);
-        System.out.println(routingTable);
 
-        // The verified routing brain now runs for real: the periodic LearnPath
-        // of tlaplus/spec.tla over the actual TCP control channel, with RTT
-        // probes piggybacked on the adverts (ControlMessengerOverlayTransport).
-        Topology topology = Topology.from(scenario);
-        RealScheduler scheduler = new RealScheduler();
-        TcpControlMessenger messenger = new TcpControlMessenger(routingTable, scenario.port());
-        ControlMessengerOverlayTransport overlayTransport =
-                new ControlMessengerOverlayTransport(selfId, messenger);
-        RoutingNode node = new RoutingNode(selfId, topology, overlayTransport, scheduler);
-        overlayTransport.bind(node.liveness(), node.costs());
-
-        // The demo's most important evidence: the per-server trees (parent and
-        // children), logged when they change rather than every period.
-        AtomicReference<String> lastTree = new AtomicReference<>("");
-        scheduler.scheduleAtFixedRate(1_000, () ->
-                logTreeIfChanged(selfId, node, topology, lastTree));
-
-        // The data channel shares the scenario port (UDP) and asks the control
-        // channel whether a neighbour's link is up before sending to it.
-        UdpDataTransport dataChannel =
-                new UdpDataTransport(routingTable, scenario.port(), messenger::isConnected);
-        // No routing or streaming in node mode yet: count datagrams per
-        // neighbour, log the first one from each, print the totals on exit.
-        Map<Integer, AtomicLong> datagramsByNeighbour = new ConcurrentHashMap<>();
-        dataChannel.setListener((fromNodeId, packet) -> {
-            long count = datagramsByNeighbour
-                    .computeIfAbsent(fromNodeId, id -> new AtomicLong())
-                    .incrementAndGet();
-            if (count == 1) {
-                logNode(selfId, "first datagram from " + fromNodeId + " (" + packet.length
-                        + " bytes); no routing wired yet, counting only");
-            }
-        });
-
-        // Ctrl-C and kill (SIGINT / SIGTERM) run this before the JVM exits:
-        // UDP first (stop taking data), then TCP, whose close() sends GOODBYE
-        // to every neighbour. kill -9 never runs it.
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            logNode(selfId, "shutting down: sending GOODBYE to neighbours");
-            node.stopGracefully(); // cancels the ticks; unregister closes the messenger (GOODBYE)
-            dataChannel.close();
-            scheduler.close();
-            logNode(selfId, "shutting down: datagrams received per neighbour " + datagramsByNeighbour);
-        }, "ott-shutdown"));
-
-        messenger.start();
-        node.start();
-        dataChannel.start();
+        OverlayWiring overlay = OverlayWiring.start(selfId, scenario);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(selfId), "ott-shutdown"));
 
         // The messenger's threads are virtual (daemon) threads and do not keep
         // the JVM alive, so the main thread waits here until the process is
         // stopped; the shutdown hook does the cleanup.
         new CountDownLatch(1).await();
+    }
+
+    /**
+     * The optional overlay participation of the server and client modes:
+     * {@code --node-id <id> --scenario <file>} (both or neither) — the
+     * assignment's "the server/client is also an overlay node". When present,
+     * the process runs the full routing overlay next to its streaming role,
+     * so servers anchor their own trees and clients join as leaves.
+     */
+    record OverlaySpec(int nodeId, Scenario scenario) {
+
+        /**
+         * Purpose: read the pair from CLI flags; null when the mode runs
+         * standalone (no overlay).
+         *
+         * @throws IllegalArgumentException when only one of the two is given
+         */
+        static OverlaySpec from(Map<String, List<String>> flags) {
+            String nodeIdText = singleValue(flags, "node-id", null);
+            String scenarioPath = singleValue(flags, "scenario", null);
+            if (nodeIdText == null && scenarioPath == null) {
+                return null;
+            }
+            if (nodeIdText == null || scenarioPath == null) {
+                throw new IllegalArgumentException("--node-id and --scenario go together");
+            }
+            try {
+                return new OverlaySpec(parseNodeId(nodeIdText), ScenarioParser.parse(Path.of(scenarioPath)));
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        }
+    }
+
+    /**
+     * One process's routing-overlay wiring, shared by every mode that joins
+     * the overlay (node, server, client): the messenger, the verified
+     * RoutingNode with RTT-driven weights, the UDP data channel and the
+     * change-driven tree logger — the composition of Main that makes
+     * tlaplus/spec.tla run for real.
+     */
+    private record OverlayWiring(RoutingNode node,
+                                 TcpControlMessenger messenger,
+                                 RealScheduler scheduler,
+                                 UdpDataTransport dataChannel,
+                                 ConcurrentHashMap<Integer, AtomicLong> datagramsByNeighbour) {
+
+        /**
+         * Purpose: build, start and log one node's overlay wiring.
+         */
+        static OverlayWiring start(int selfId, Scenario scenario) {
+            RoutingTable routingTable = RoutingTable.from(scenario, selfId);
+            System.out.println(routingTable);
+
+            Topology topology = Topology.from(scenario);
+            RealScheduler scheduler = new RealScheduler();
+            TcpControlMessenger messenger = new TcpControlMessenger(routingTable, scenario.port());
+            ControlMessengerOverlayTransport overlayTransport =
+                    new ControlMessengerOverlayTransport(selfId, messenger);
+            RoutingNode node = new RoutingNode(selfId, topology, overlayTransport, scheduler);
+            overlayTransport.bind(node.liveness(), node.costs());
+
+            // The demo's most important evidence: the per-server trees (parent
+            // and children), logged when they change rather than every period.
+            AtomicReference<String> lastTree = new AtomicReference<>("");
+            scheduler.scheduleAtFixedRate(1_000, () ->
+                    logTreeIfChanged(selfId, node, topology, lastTree));
+
+            // The data channel shares the scenario port (UDP) and asks the
+            // control channel whether a neighbour's link is up before sending.
+            UdpDataTransport dataChannel =
+                    new UdpDataTransport(routingTable, scenario.port(), messenger::isConnected);
+            // Data-plane forwarding (M3) is not wired yet: count datagrams per
+            // neighbour, log the first one from each.
+            ConcurrentHashMap<Integer, AtomicLong> datagramsByNeighbour = new ConcurrentHashMap<>();
+            dataChannel.setListener((fromNodeId, packet) -> {
+                long count = datagramsByNeighbour
+                        .computeIfAbsent(fromNodeId, id -> new AtomicLong())
+                        .incrementAndGet();
+                if (count == 1) {
+                    logNode(selfId, "first datagram from " + fromNodeId + " (" + packet.length
+                            + " bytes); no forwarding wired yet, counting only");
+                }
+            });
+
+            messenger.start();
+            node.start();
+            dataChannel.start();
+            return new OverlayWiring(node, messenger, scheduler, dataChannel, datagramsByNeighbour);
+        }
+
+        /**
+         * Purpose: graceful teardown for shutdown hooks — GOODBYE to the
+         * neighbours (SIGINT/SIGTERM; {@code kill -9} runs no code), then the
+         * data channel and the scheduler.
+         */
+        void shutdown(int selfId) {
+            logNode(selfId, "shutting down: sending GOODBYE to neighbours");
+            node.stopGracefully(); // cancels the ticks; unregister closes the messenger (GOODBYE)
+            dataChannel.close();
+            scheduler.close();
+            logNode(selfId, "shutting down: datagrams received per neighbour " + datagramsByNeighbour);
+        }
     }
 
     /**
@@ -290,23 +346,35 @@ public class Main {
         int fps = parsePositiveInt(singleValue(flags, "fps", String.valueOf(DEFAULT_FPS)), "fps");
         long framePeriodMillis = 1000L / fps;
         String destination = singleValue(flags, "dest", null);
+        OverlaySpec overlaySpec = OverlaySpec.from(flags);
 
         if (destination != null) {
             runServerPush(ownedFlows, parseAddress(destination), framePeriodMillis);
         } else {
             int controlPort = parsePositiveInt(
                     singleValue(flags, "control", String.valueOf(DEFAULT_CONTROL_PORT)), "control");
-            runServerRequest(ownedFlows, controlPort, framePeriodMillis);
+            runServerRequest(ownedFlows, controlPort, framePeriodMillis, overlaySpec);
         }
     }
 
     /**
      * Purpose: request mode — listen for WANT_FLOW on the control port and
      * serve every owned flow to every requester through one shared UDP data
-     * channel. Runs until killed.
+     * channel. With {@code overlaySpec} present (server mode joined to a
+     * scenario node), the process ALSO runs the routing overlay, anchoring
+     * its own tree — the assignment's "the streaming server is an overlay
+     * node". Runs until killed.
      */
     private static void runServerRequest(Map<String, Path> ownedFlows, int controlPort,
-                                         long framePeriodMillis) throws Exception {
+                                         long framePeriodMillis,
+                                         OverlaySpec overlaySpec) throws Exception {
+        if (overlaySpec != null) {
+            OverlayWiring overlay = OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario());
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
+                    "ott-shutdown"));
+            System.out.printf("server: joined the overlay as node %d (scenario port %d)%n",
+                    overlaySpec.nodeId(), overlaySpec.scenario().port());
+        }
         TcpControlLink controlLink = TcpControlLink.listen(SERVER_NODE_ID, controlPort, FIRST_CLIENT_NODE_ID);
         UdpDataChannel dataChannel = new UdpDataChannel(0, Map.of());
 
@@ -381,6 +449,19 @@ public class Main {
                 singleValue(flags, "listen", String.valueOf(DEFAULT_LISTEN_PORT)), "listen");
         String serverAddress = singleValue(flags, "server", DEFAULT_SERVER_ADDRESS);
         List<String> wantedFlows = wantedFlows(flags);
+        OverlaySpec overlaySpec = OverlaySpec.from(flags);
+
+        // The assignment's "clients are also overlay nodes": with --node-id +
+        // --scenario the client joins the routing overlay next to its
+        // streaming role, so routes to the streamers are maintained for it
+        // too (the data path stays direct until the M3 forwarding milestone).
+        if (overlaySpec != null) {
+            OverlayWiring overlay = OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario());
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
+                    "ott-shutdown"));
+            System.out.printf("client: joined the overlay as node %d (scenario port %d)%n",
+                    overlaySpec.nodeId(), overlaySpec.scenario().port());
+        }
 
         UdpDataChannel channel = new UdpDataChannel(listenPort, Map.of());
         List<StreamSink> sinks = new ArrayList<>();

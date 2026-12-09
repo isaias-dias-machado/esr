@@ -49,8 +49,10 @@
 #
 # Relay nodes run the real overlay process now: node mode (`ott <id>
 # <scenario>`) keeps the neighbour mesh alive with redial and HELLO/GOODBYE
-# (agent/transport). Data-plane forwarding (M3) is not wired yet, so relays
-# forward no frames — their logs show the control-plane mesh instead.
+# (agent/transport). Servers and clients join the overlay too
+# (`--node-id <id> --scenario <file>`): servers anchor their own trees,
+# clients join as leaves. Data-plane forwarding (M3) is not wired yet, so
+# the streaming path stays direct while every role maintains routes.
 
 set -euo pipefail
 
@@ -283,16 +285,23 @@ start_node() {  # start_node <n> <id> — start one node according to its YAML r
     mkdir -p "$(run_dir "$n")"
     case "$role" in
         server)
-            local server_index control
+            local server_index control overlay_port overlay_addr
             server_index=$(index_of "$id" "${SERVER_IDS[@]}")
             control=$((SERVER_FIRST_CONTROL_PORT + server_index))
             require_free_port tcp "$control" "server node $id (control channel)"
+            # The server also joins the overlay: it binds 127.0.0.(id+1) and
+            # the scenario overlay port 5000+N-1 (TCP and UDP), like a relay.
+            overlay_port=$((5000 + n - 1))
+            overlay_addr="127.0.0.$((id + 1))"
+            require_free_port tcp "$overlay_port" "server node $id (overlay)" "$overlay_addr"
+            require_free_port udp "$overlay_port" "server node $id (overlay)" "$overlay_addr"
             local -a args=(server)
             local video
             for video in $(server_videos "$server_index"); do
                 args+=(--video "$video")
             done
             args+=(--control "$control")
+            args+=(--node-id "$id" --scenario "$(scenario_yaml "$n")")
             start_process "$n" "$id" "${args[@]}"
             sleep 1
             if ! is_running "$n" "$id"; then
@@ -300,13 +309,19 @@ start_node() {  # start_node <n> <id> — start one node according to its YAML r
                 tail -20 "$(log_file "$n" "$id")" >&2
                 exit 1
             fi
-            echo "node $id ($role): started, control 127.0.0.1:$control, owns $(server_flows "$server_index")"
+            echo "node $id ($role): started, control 127.0.0.1:$control, owns $(server_flows "$server_index"); overlay node $id (anchors its tree)"
             ;;
         client)
-            local client_index listen server_index control
+            local client_index listen server_index control overlay_port overlay_addr
             client_index=$(index_of "$id" "${CLIENT_IDS[@]}")
             listen=$((CLIENT_FIRST_LISTEN_PORT + client_index))
             require_free_port udp "$listen" "client node $id (data listen port)"
+            # The client also joins the overlay as a leaf: same port scheme as
+            # a relay, on its own address.
+            overlay_port=$((5000 + n - 1))
+            overlay_addr="127.0.0.$((id + 1))"
+            require_free_port tcp "$overlay_port" "client node $id (overlay)" "$overlay_addr"
+            require_free_port udp "$overlay_port" "client node $id (overlay)" "$overlay_addr"
             server_index=$((client_index % ${#SERVER_IDS[@]}))
             control=$((SERVER_FIRST_CONTROL_PORT + server_index))
             if ! is_running "$n" "${SERVER_IDS[$server_index]}"; then
@@ -317,6 +332,7 @@ start_node() {  # start_node <n> <id> — start one node according to its YAML r
             for want in $(server_flows "$server_index"); do
                 args+=(--want "$want")
             done
+            args+=(--node-id "$id" --scenario "$(scenario_yaml "$n")")
             start_process "$n" "$id" "${args[@]}"
             sleep 1
             if ! is_running "$n" "$id"; then
@@ -324,7 +340,7 @@ start_node() {  # start_node <n> <id> — start one node according to its YAML r
                 tail -20 "$(log_file "$n" "$id")" >&2
                 exit 1
             fi
-            echo "node $id ($role): started, listen $listen, wants $(server_flows "$server_index") from 127.0.0.1:$control"
+            echo "node $id ($role): started, listen $listen, wants $(server_flows "$server_index") from 127.0.0.1:$control; overlay leaf"
             ;;
         relay)
             # A relay runs the real overlay process (node mode): the neighbour
