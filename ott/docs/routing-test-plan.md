@@ -156,4 +156,5 @@ comment; `docs/routing_specification.txt` is its superseded tombstone.)
 
 1. All groups green under `mvn test`; existing transport/streaming tests still green.
 2. TLC checks still green (spec untouched).
-3. The demo acts (`scripts/demo.sh`) run unchanged against the new stack.
+3. The real-TCP smoke (`scripts/localhost-demo.sh up 1`) still runs against
+   the new stack.
