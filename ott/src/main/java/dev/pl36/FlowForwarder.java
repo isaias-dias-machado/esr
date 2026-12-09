@@ -409,7 +409,12 @@ public final class FlowForwarder {
                 links.remove(flowId);
                 log(flowId, "destination " + neighbourId + " died: no destination left, entry inactive");
                 if (link.ownerServer() == selfId) {
-                    stopSource(flowId, "no destination left");
+                    // NOT stopped: a death mid-stream means a repair may
+                    // re-route interest to a new destination — the source
+                    // idles (paused, see pumpOneFrame) and resumes the SAME
+                    // sequence when the refresh walks the repaired tree.
+                    // Explicit leaves and the sweep stop sources instead.
+                    log(flowId, "source idling until a repaired path re-activates it");
                 } else {
                     parentTowards(link.ownerServer())
                             .ifPresent(parent -> transport.send(selfId, parent, new LeaveFlow(flowId)));
@@ -470,14 +475,20 @@ public final class FlowForwarder {
     }
 
     /**
-     * Purpose: the frame tick of one owned flow — send one frame, stop at
-     * the end of the video or on a read failure (a dead video must not
-     * spin the scheduler).
+     * Purpose: the frame tick of one owned flow — send one frame, PAUSING
+     * while no destination exists (the source neither consumes video nor
+     * advances the sequence during a repair window, so the repaired path
+     * resumes the stream exactly where it stopped), and stop at the end
+     * of the video or on a read failure (a dead video must not spin the
+     * scheduler).
      */
     private synchronized void pumpOneFrame(String flowId) {
         StreamSource source = sources.get(flowId);
         if (source == null) {
             return;
+        }
+        if (currentDestinations(flowId).isEmpty()) {
+            return; // idle: no destination, no frame consumed
         }
         try {
             if (!source.sendNextFrame()) {

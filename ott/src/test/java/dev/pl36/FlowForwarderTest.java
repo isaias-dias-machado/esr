@@ -310,4 +310,49 @@ class FlowForwarderTest {
                 client3.sequences.size() - beforeClient3,
                 "the shared prefix carries one copy per remaining frame");
     }
+
+    @Test
+    void relayKillMidStreamResumesDataOnTheAlternativePath() {
+        OverlayWorld world = new OverlayWorld(TopologyFixtures.square4(),
+                Map.of(4, Map.of(MOVIE, MOVIE_FILE)), FRAME_PERIOD);
+        FrameRecorder client = new FrameRecorder();
+        world.forwarder(1).setFrameHandler(MOVIE, client);
+        world.forwarder(1).want(MOVIE);
+        world.clock.advanceTo(3_000); // streaming via relay 2 (the tie-break path)
+        long lastSequenceBeforeKill = client.sequences.get(client.sequences.size() - 1);
+        assertTrue(lastSequenceBeforeKill >= 20, "frames must flow before the kill, got "
+                + lastSequenceBeforeKill);
+        assertEquals(world.dataSends(2, 1), client.sequences.size(),
+                "before the kill, the data hops relay 2");
+
+        world.crash(2); // the relay ON THE DATA PATH dies mid-stream (matrix case 6)
+        long sendsOnDeadBranchAtKill = world.dataSends(2, 1);
+        world.clock.advanceTo(3_000 + livenessTimeout() + 8 * period());
+
+        assertEquals(sendsOnDeadBranchAtKill, world.dataSends(2, 1),
+                "nothing more crosses the dead branch");
+
+        long receivedAfterKill = client.sequences.size();
+        long lastSequenceAfterRepair = client.sequences.get((int) (receivedAfterKill - 1));
+        assertTrue(lastSequenceAfterRepair > lastSequenceBeforeKill,
+                "data must RESUME on the alternative path after the repair");
+        assertTrue(world.dataSends(3, 1) > 0, "the resumed frames hop relay 3");
+        assertTrue(world.dataSends(4, 3) > 0, "the server feeds the new relay");
+
+        // The gap is exactly the detection window: the source idles (paused)
+        // from the prune on, and the repaired path resumes the SAME sequence.
+        long gapFrames = lastSequenceAfterRepair - lastSequenceBeforeKill;
+        long detectionWindowFrames = livenessTimeout() / FRAME_PERIOD;
+        assertTrue(gapFrames > 0 && gapFrames <= detectionWindowFrames + 10,
+                "the loss is bounded by the liveness detection window (" + detectionWindowFrames
+                        + " frames), got a gap of " + gapFrames);
+        // After the repair the delivery is consecutive again.
+        for (int index = client.sequences.size() - 1; index > 0; index--) {
+            if (client.sequences.get(index - 1) < lastSequenceBeforeKill) {
+                break; // stop before crossing the pre-kill frames
+            }
+            assertEquals(client.sequences.get(index - 1) + 1, (long) client.sequences.get(index),
+                    "post-repair delivery must be consecutive");
+        }
+    }
 }
