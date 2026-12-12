@@ -1,0 +1,131 @@
+% ESR TP2 — relatório final (grupo PL36 = PL3/G6)
+% Formato: artigo LNCS, máximo 12 páginas
+% Compilar com: make   (ou: latexmk -pdf ESR-TP2-PL3-G6-Rel.tex)
+% O PDF gerado chama-se ESR-TP2-PL3-G6-Rel.pdf — nome de submissão no Blackboard.
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+
+% Nota: babel-portuguese não está instalado neste sistema; o texto em
+% português usa UTF-8 direto (válido com pdflatex >= 2018 + T1).
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  language=Java
+}
+
+\title{Streaming OTT sobre uma rede de sobreposição ao nível da aplicação}
+\titlerunning{OTT sobre overlay aplicacional}
+
+% TODO: substituir pelos nomes dos elementos do grupo PL36
+\author{Nome do Elemento 1\thanks{Universidade do Minho, Braga, Portugal.}
+\and Nome do Elemento 2
+\and Nome do Elemento 3}
+\authorrunning{Grupo PL36}
+
+\institute{Departamento de Informática, Universidade do Minho, Braga, Portugal\\
+\email{pgXXXXX@alunos.uminho.pt}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+% TODO: resumo do problema (entrega OTT sobre overlay aplicacional), da
+% solução (tabela de encaminhamento por fluxo, replicação, autorrecuperação)
+% e dos resultados principais (matriz de 8 casos no emulador CORE).
+Resumo do trabalho em 4--6 frases: objetivo, abordagem, mecanismos de
+encaminhamento e replicação de fluxos, e principais resultados.
+
+\keywords{overlay aplicacional \and encaminhamento por fluxo \and streaming OTT \and tolerance a falhas \and emulação CORE}
+\end{abstract}
+
+% ======================================================================
+\section{Introdução}
+% ======================================================================
+% TODO: contexto do enunciado (ESR TP2); problema da entrega OTT sobre uma
+% rede lógica definida pela aplicação; requisitos não negociáveis:
+% join/leave dinâmico, rotas alternativas, múltiplos clientes, rotas
+% monitorizadas e atualizadas dinamicamente; contribuições do grupo;
+% estrutura do resto do artigo.
+
+% ======================================================================
+\section{Arquitetura da solução}
+% ======================================================================
+% TODO: nós (servidor/cliente/relay), bootstrapper, tabela de encaminhamento
+% por fluxo {Flow, Cost, Origin, Destinations, State}, plano de controlo
+% (TCP) vs plano de dados (UDP), figura da topologia (figures/).
+
+% ======================================================================
+\section{Especificação do(s) protocolo(s)}
+% ======================================================================
+
+\subsection{Formato das mensagens protocolares}
+% TODO: envelope comum de controlo (JSON sobre TCP) e cabeçalho dos pacotes
+% de dados (UDP); tabela seguinte lista os tipos de mensagem.
+
+\begin{table}[t]
+\centering
+\caption{Tipos de mensagem do protocolo de controlo.}
+\label{tab:msgtypes}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Mensagem} & \textbf{Transporte} & \textbf{Finalidade} \\
+\midrule
+HELLO         & TCP & anuncar entrada na overlay e ficar vizinho \\
+GOODBYE       & TCP & saída ordeira; vizinhos atualizam de imediato \\
+KEEPALIVE     & TCP & renovar a ligação de vizinho \\
+KEEPALIVE\_ACK & TCP & resposta a KEEPALIVE (eco da sonda) \\
+ROUTE\_ADVERT & TCP & anúncio periódico de rotas (path + custo) por origem \\
+WANT\_FLOW    & TCP & cliente pede um fluxo; sobe hop-by-hop até ao dono \\
+LEAVE\_FLOW   & TCP & liberta um fluxo; propaga-se em cascata \\
+ANNOUNCE      & TCP & advertisement do mapa fluxo $\rightarrow$ servidor \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% TODO: formatos concretos (campos do envelope JSON, cabeçalho UDP do plano
+% de dados: tipo, id do fluxo, número de frame, timestamp).
+
+\subsection{Interações}
+% TODO: diagramas de sequência (tikz ou figuras em figures/): join/leave de
+% nó, pedido e ativação de fluxo, comutação de rota por falha de nó ou
+% ligação, múltiplos clientes em simultâneo.
+
+% ======================================================================
+\section{Implementação}
+% ======================================================================
+
+\subsection{Detalhes, parâmetros e bibliotecas}
+% TODO: Java 21 + Maven; Jackson YAML (leitura dos cenários); programa único
+% \texttt{ott} (cliente e servidor, full-duplex); emulador CORE + Docker no
+% testbed; scripts de deployment (scripts/localhost-demo.sh); parâmetros
+% configuráveis via variáveis de ambiente OTT_* (portas, períodos, timeouts).
+
+% ======================================================================
+\section{Testes e resultados}
+% ======================================================================
+% TODO: cenários cenario1--3 (YAML), matriz de 8 casos (ver context/scenarios.md
+% e runbook); métricas (frames recebidos, gaps, tempo de recuperação após
+% falha); figuras e tabelas com resultados; discussão crítica das limitações.
+
+% ======================================================================
+\section{Conclusões e trabalho futuro}
+% ======================================================================
+% TODO: súmula do que foi conseguido face aos requisitos; limitações honestas;
+% trabalho futuro (métricas de custo mais ricas, segurança, escala).
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
