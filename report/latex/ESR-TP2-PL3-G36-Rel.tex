@@ -57,6 +57,11 @@ and replication mechanisms, and main results.
 % dynamic join/leave, alternative routes, multiple clients, dynamically
 % monitored and updated routes; the group's contributions;
 % structure of the rest of the paper.
+% Topics:
+% - the overlay as a logical network: routing intelligence lives in the
+%   application, not in the network core
+% - flows, not hosts, are the routed abstraction (per-flow state as the
+%   unit of control)
 
 % ======================================================================
 \section{Solution architecture}
@@ -64,10 +69,18 @@ and replication mechanisms, and main results.
 % TODO: nodes (server/client/relay), bootstrapper, per-flow forwarding table
 % {Flow, Cost, Origin, Destinations, State}, control plane
 % (TCP) vs data plane (UDP), topology figure (figures/).
+% Topics:
+% - control/data plane split: TCP signalling vs UDP media, and why the split
+%   matters for recovery time
+% - dynamic membership: nodes join/leave without global reconfiguration
+% - per-flow forwarding table {Flow, Cost, Origin, Destinations, State}
 
 % ======================================================================
 \section{Protocol specification}
 % ======================================================================
+% Topics:
+% - self-healing as continuous re-learning: advertise, monitor, converge on failure
+% - replication as a deliberate trade: bandwidth spent to buy continuity
 
 \subsection{Protocol message format}
 % TODO: common control envelope (JSON over TCP) and data packet header
@@ -117,12 +130,19 @@ ANNOUNCE      & TCP & advertisement of the flow $\rightarrow$ server map \\
 % TODO: scenarios cenario1--3 (YAML), 8-case matrix (see context/scenarios.md
 % and runbook); metrics (frames received, gaps, recovery time after
 % failure); figures and tables with results; critical discussion of limitations.
+% Topics:
+% - emulation as reproducible evidence: the CORE testbed turns failure
+%   scenarios into rerunnable cases (8-case matrix)
+% - cost as a model, not a metric: hops, loss and recovery time
 
 % ======================================================================
 \section{Conclusions and future work}
 % ======================================================================
 % TODO: summary of what was achieved against the requirements; honest limitations;
 % future work (richer cost metrics, security, scale).
+% Topics:
+% - what "cheapest path" means once cost includes more than hop count
+% - honest limits and what would scale next
 
 \bibliographystyle{plain}
 \bibliography{references}
