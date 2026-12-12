@@ -8,6 +8,8 @@
 \usepackage{graphicx}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
+\usepackage{float}
+\usepackage{indentfirst}
 \usepackage{xcolor}
 \usepackage{listings}
 \usepackage{tikz}
@@ -43,10 +45,14 @@
 % TODO: summary of the problem (OTT delivery over an application-defined
 % overlay), the solution (per-flow forwarding table, replication,
 % self-healing) and the main results (8-case matrix on the CORE emulator).
-Summary of the work in 4--6 sentences: objective, approach, flow forwarding
-and replication mechanisms, and main results.
+This report describes an OTT video streaming system running on an
+application-defined overlay: flows are the routed abstraction, and each node
+forwards frames per flow along the lowest-latency path learned from a
+distance-vector control plane over TCP, re-learning paths periodically after
+failures. The routing protocol is model checked with TLA+/TLC, and implemented
+in Java.
 
-\keywords{application overlay \and per-flow forwarding \and OTT streaming \and fault tolerance \and CORE emulation}
+\keywords{application overlay \and flow forwarding \and routing control \and OTT streaming \and fault tolerance}
 \end{abstract}
 
 % ======================================================================
@@ -62,18 +68,44 @@ and replication mechanisms, and main results.
 %   application, not in the network core
 % - flows, not hosts, are the routed abstraction (per-flow state as the
 %   unit of control)
+This report presents our solution for handling streaming routes at the
+application level: stream flows are routed based on latency.
+
+Our distributed application can handle the following fault model:
+\begin{itemize}
+\item Alternative routing on latency spikes
+\item Dynamic join/leave of nodes
+\item Node crash and recovery
+\item Catastrophic failures --- routing SPOF --- covered by redundant routes and streamer servers
+\end{itemize}
+
+Note that we do not create temporary edges between non neighbours to solve
+catastrophic crashes in this solution, we assume that for our program this
+problem can be avoided with adequate redundancy of routes and streamer servers.
 
 % ======================================================================
 \section{Solution architecture}
 % ======================================================================
-% TODO: nodes (server/client/relay), bootstrapper, per-flow forwarding table
-% {Flow, Cost, Origin, Destinations, State}, control plane
-% (TCP) vs data plane (UDP), topology figure (figures/).
-% Topics:
-% - control/data plane split: TCP signalling vs UDP media, and why the split
-%   matters for recovery time
-% - dynamic membership: nodes join/leave without global reconfiguration
-% - per-flow forwarding table {Flow, Cost, Origin, Destinations, State}
+% TODO: add a topology figure (figures/); refine this draft.
+All nodes read the same shared configuration file (the scenario), which fixes
+each node's id, address, role (streamer server, client or relay) and links.
+
+\subsection{Control plane}
+
+The control plane runs over TCP, which provides reliable, ordered, point-to-point
+delivery; the routing and flow state kept on this channel requires messages to
+arrive in order and without loss. The messages exchanged on this plane are
+specified in Section~3.
+
+Routing follows the distributed distance-vector paradigm of Bellman-Ford: each
+node periodically advertises its best known route to each destination to its
+neighbors and recomputes its own routes from the advertisements it receives.
+
+\subsection{Data plane}
+
+The data plane runs over UDP, which has no connection setup and no
+retransmission; lost frames are tolerated as gaps. Each node forwards frames
+according to its per-flow forwarding table (Table~\ref{tab:flowentry}).
 
 % ======================================================================
 \section{Protocol specification}
@@ -86,22 +118,22 @@ and replication mechanisms, and main results.
 % TODO: common control envelope (JSON over TCP) and data packet header
 % (UDP); the table below lists the message types.
 
-\begin{table}[t]
+\begin{table}[H]
 \centering
 \caption{Control protocol message types.}
 \label{tab:msgtypes}
-\begin{tabular}{@{}lll@{}}
+\begin{tabular}{@{}llp{6.5cm}@{}}
 \toprule
 \textbf{Message} & \textbf{Transport} & \textbf{Purpose} \\
 \midrule
-HELLO         & TCP & announce entry into the overlay and become a neighbor \\
-GOODBYE       & TCP & orderly exit; neighbors update immediately \\
-KEEPALIVE     & TCP & renew the neighbor link \\
-KEEPALIVE\_ACK & TCP & reply to KEEPALIVE (probe echo) \\
-ROUTE\_ADVERT & TCP & periodic route advertisement (path + cost) per source \\
-WANT\_FLOW    & TCP & client requests a flow; climbs hop-by-hop to the owner \\
-LEAVE\_FLOW   & TCP & releases a flow; propagates in cascade \\
-ANNOUNCE      & TCP & advertisement of the flow $\rightarrow$ server map \\
+HELLO         & TCP & Announce entry into the overlay and become a neighbor. \\
+GOODBYE       & TCP & Orderly exit; neighbors update immediately. \\
+KEEPALIVE     & TCP & Renew the neighbor link. \\
+KEEPALIVE\_ACK & TCP & Reply to KEEPALIVE (probe echo). \\
+ROUTE\_ADVERT & TCP & Periodic route advertisement (path + cost) per source. \\
+WANT\_FLOW    & TCP & Client requests a flow; routed hop-by-hop to the owning streamer server. \\
+LEAVE\_FLOW   & TCP & Releases a flow; propagates in cascade. \\
+ANNOUNCE      & TCP & Advertisement of the flow $\rightarrow$ streamer-server map. \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -109,10 +141,55 @@ ANNOUNCE      & TCP & advertisement of the flow $\rightarrow$ server map \\
 % TODO: concrete formats (JSON envelope fields, UDP data-plane header:
 % type, flow id, frame number, timestamp).
 
+Each node keeps one entry per flow in its forwarding table:
+
+\begin{table}[H]
+\centering
+\caption{Per-flow forwarding table entry.}
+\label{tab:flowentry}
+\begin{tabular}{@{}lp{8.5cm}@{}}
+\toprule
+\textbf{Field} & \textbf{Meaning} \\
+\midrule
+Flow         & Flow identifier (the content being streamed). \\
+Cost         & Route metric accumulated along the path from the streamer server. \\
+Origin       & Incoming connection the flow arrives on. \\
+Destinations & Outgoing connections the flow is replicated to. \\
+State        & Active (forwarding) or inactive (known but unused). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Every routing period, each node pushes its full state to every alive neighbour
+as an idempotent advert — one mechanism, two payloads. ROUTE\_ADVERT carries
+the routing table per streamer server (best path and accumulated cost, or an explicit
+no-route); it doubles as the neighbour heartbeat, and its payload carries a
+probe timestamp that the receiver echoes immediately as KEEPALIVE\_ACK, so each
+node measures every link's RTT with its own clock, and the smoothed one-way
+delay (RTT/2) is bucketed into the link cost that path costs accumulate.
+ANNOUNCE carries the flow-to-streamer-server map instead; a claim in it is
+trusted only from the neighbour this node routes through towards the claimed
+streamer server (the reverse path), so echoes die and a dead streamer server's
+flows vanish once its routes clear.
+
+A client activates a flow with WANT\_FLOW, which is routed hop-by-hop upstream
+towards the streamer server and installs the per-flow forwarding entries along the path;
+LEAVE\_FLOW withdraws it and propagates in cascade. The client re-sends
+WANT\_FLOW every refresh period, so after a reroute the next refresh
+re-establishes the flow without any client restart.
+
 \subsection{Interactions}
 % TODO: sequence diagrams (tikz or figures in figures/): node join/leave,
 % flow request and activation, route switch on node or link failure,
 % multiple clients at the same time.
+The interactions fall out of the periodic advertisements and the hop-by-hop
+flow requests. A node joins by announcing itself to its scenario neighbors and
+leaves with an explicit goodbye. A client activates a flow by sending a
+request that is routed hop-by-hop towards the streamer server, installing forwarding entries
+along the path; several clients can be attached to the same flow at the same
+time. When a node or link fails, the periodic advertisements from it stop, the
+neighbors recompute their routes, and the clients' periodic requests
+re-establish the flows over the new paths.
 
 % ======================================================================
 \section{Implementation}
@@ -123,17 +200,55 @@ ANNOUNCE      & TCP & advertisement of the flow $\rightarrow$ server map \\
 % \texttt{ott} program (client and server, full-duplex); CORE emulator + Docker
 % in the testbed; deployment scripts (scripts/localhost-demo.sh); configurable
 % parameters via OTT_* environment variables (ports, periods, timeouts).
+The system is a single Java 21 program built with Maven: the same
+\texttt{ott} binary plays the roles of streamer server, client and relay, full-duplex,
+with the role fixed by the shared scenario file. Scenarios are read from YAML
+with the Jackson library. Ports, periods and timeouts are configurable through
+the \texttt{OTT\_*} environment variables listed in Table~\ref{tab:config}.
+
+\begin{table}[H]
+\centering
+\caption{Configuration variables (\texttt{OTT\_*} environment variables) and their built-in defaults.}
+\label{tab:config}
+\footnotesize
+\begin{tabular}{@{}llp{3.9cm}@{}}
+\toprule
+\textbf{Variable} & \textbf{Default} & \textbf{Description} \\
+\midrule
+\texttt{OTT\_ROUTING\_PERIOD\_MILLIS} & 500 & Routing round period; also the RTT probe rate. \\
+\texttt{OTT\_LIVENESS\_TIMEOUT\_MILLIS} & 2000 & Neighbour silence before a link is declared down. \\
+\texttt{OTT\_LIVENESS\_SWEEP\_MILLIS} & 100 & How often liveness deadlines are checked. \\
+\texttt{OTT\_LATENCY\_EWMA\_ALPHA} & 0.3 & Weight of each new RTT sample in the smoothed latency. \\
+\texttt{OTT\_LATENCY\_LOW\_THRESHOLD\_MILLIS} & 25 & One-way latency at/below this gives link cost 1. \\
+\texttt{OTT\_LATENCY\_HIGH\_THRESHOLD\_MILLIS} & 100 & One-way latency at/above this gives link cost 3. \\
+\texttt{OTT\_CONNECT\_TIMEOUT\_MILLIS} & 2000 & How long one dial attempt may take. \\
+\texttt{OTT\_REDIAL\_DELAY\_MILLIS} & 1000 & Pause between redial attempts to a neighbour. \\
+\texttt{OTT\_HANDSHAKE\_TIMEOUT\_MILLIS} & 5000 & How long a peer may take to answer HELLO. \\
+\texttt{OTT\_GOODBYE\_FLUSH\_MILLIS} & 500 & How long shutdown waits for GOODBYEs to be sent. \\
+\texttt{OTT\_TREE\_LOG\_PERIOD\_MILLIS} & 1000 & How often the routing-tree snapshot is logged. \\
+\texttt{OTT\_FLOW\_INTEREST\_TIMEOUT\_MILLIS} & 3000 & Lifetime of an unrefreshed per-flow entry. \\
+\texttt{OTT\_FPS} & 10 & Default frame rate (the \texttt{--fps} flag wins). \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 % ======================================================================
 \section{Tests and results}
 % ======================================================================
-% TODO: scenarios cenario1--3 (YAML), 8-case matrix (see context/scenarios.md
-% and runbook); metrics (frames received, gaps, recovery time after
-% failure); figures and tables with results; critical discussion of limitations.
-% Topics:
-% - emulation as reproducible evidence: the CORE testbed turns failure
-%   scenarios into rerunnable cases (8-case matrix)
-% - cost as a model, not a metric: hops, loss and recovery time
+% TODO: figures and tables with the concrete results; critical discussion
+% of the limitations.
+Validation has two parts. The routing protocol was model checked with TLA+/TLC:
+the specification formalizes the periodic flood together with node deaths, edge
+faults, heals and joins, and two concrete instances (a 3-node line and a 4-node
+square with an equal-cost tie-break) were checked exhaustively for the safety
+invariants and the convergence property under budgeted faults.
+
+On the empirical side, manual tests ran the three scenarios (cenario1--3) on
+localhost, every node of a scenario as a local process on a single host,
+exercising the cases of the test matrix: mid-stream join, graceful stop, abrupt
+kill, multiple clients on the same flow and failover to the redundant streamer server.
+For each case we observed routing-table convergence, frame delivery and the
+recovery time after the failure.
 
 % ======================================================================
 \section{Conclusions and future work}
@@ -143,6 +258,12 @@ ANNOUNCE      & TCP & advertisement of the flow $\rightarrow$ server map \\
 % Topics:
 % - what "cheapest path" means once cost includes more than hop count
 % - honest limits and what would scale next
+We summarize what the solution achieves against the requirements — dynamic
+join/leave, alternative routes, multiple clients and dynamically monitored and
+updated routes. Once cost includes more
+than hop count, the meaning of the cheapest path changes accordingly. As future
+work we consider richer cost metrics, security of the control plane and larger
+scales.
 
 \bibliographystyle{plain}
 \bibliography{references}
