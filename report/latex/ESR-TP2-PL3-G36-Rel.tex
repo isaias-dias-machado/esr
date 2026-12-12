@@ -1,0 +1,130 @@
+% ESR TP2 — final report (group PL36 = PL3/G6)
+% Format: LNCS article, max 12 pages
+% Compile with: make   (or: latexmk -pdf ESR-TP2-PL3-G6-Rel.tex)
+% The generated PDF is named ESR-TP2-PL3-G6-Rel.pdf — submission name on Blackboard.
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+
+% Note: the text uses UTF-8 directly (valid with pdflatex >= 2018 + T1).
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  language=Java
+}
+
+\title{Over the top networking for streaming video}
+\titlerunning{OTT over application-layer overlay}
+
+% TODO: replace with the names of the PL36 group members
+\author{Team Member 1\thanks{University of Minho, Braga, Portugal.}
+\and Team Member 2
+\and Team Member 3}
+\authorrunning{Group PL36}
+
+\institute{Department of Informatics, University of Minho, Braga, Portugal\\
+\email{pgXXXXX@alunos.uminho.pt}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+% TODO: summary of the problem (OTT delivery over an application-defined
+% overlay), the solution (per-flow forwarding table, replication,
+% self-healing) and the main results (8-case matrix on the CORE emulator).
+Summary of the work in 4--6 sentences: objective, approach, flow forwarding
+and replication mechanisms, and main results.
+
+\keywords{application overlay \and per-flow forwarding \and OTT streaming \and fault tolerance \and CORE emulation}
+\end{abstract}
+
+% ======================================================================
+\section{Introduction}
+% ======================================================================
+% TODO: assignment context (ESR TP2); the problem of OTT delivery over a
+% logical network defined by the application; non-negotiable requirements:
+% dynamic join/leave, alternative routes, multiple clients, dynamically
+% monitored and updated routes; the group's contributions;
+% structure of the rest of the paper.
+
+% ======================================================================
+\section{Solution architecture}
+% ======================================================================
+% TODO: nodes (server/client/relay), bootstrapper, per-flow forwarding table
+% {Flow, Cost, Origin, Destinations, State}, control plane
+% (TCP) vs data plane (UDP), topology figure (figures/).
+
+% ======================================================================
+\section{Protocol specification}
+% ======================================================================
+
+\subsection{Protocol message format}
+% TODO: common control envelope (JSON over TCP) and data packet header
+% (UDP); the table below lists the message types.
+
+\begin{table}[t]
+\centering
+\caption{Control protocol message types.}
+\label{tab:msgtypes}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Message} & \textbf{Transport} & \textbf{Purpose} \\
+\midrule
+HELLO         & TCP & announce entry into the overlay and become a neighbor \\
+GOODBYE       & TCP & orderly exit; neighbors update immediately \\
+KEEPALIVE     & TCP & renew the neighbor link \\
+KEEPALIVE\_ACK & TCP & reply to KEEPALIVE (probe echo) \\
+ROUTE\_ADVERT & TCP & periodic route advertisement (path + cost) per source \\
+WANT\_FLOW    & TCP & client requests a flow; climbs hop-by-hop to the owner \\
+LEAVE\_FLOW   & TCP & releases a flow; propagates in cascade \\
+ANNOUNCE      & TCP & advertisement of the flow $\rightarrow$ server map \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% TODO: concrete formats (JSON envelope fields, UDP data-plane header:
+% type, flow id, frame number, timestamp).
+
+\subsection{Interactions}
+% TODO: sequence diagrams (tikz or figures in figures/): node join/leave,
+% flow request and activation, route switch on node or link failure,
+% multiple clients at the same time.
+
+% ======================================================================
+\section{Implementation}
+% ======================================================================
+
+\subsection{Details, parameters and libraries}
+% TODO: Java 21 + Maven; Jackson YAML (scenario reading); single
+% \texttt{ott} program (client and server, full-duplex); CORE emulator + Docker
+% in the testbed; deployment scripts (scripts/localhost-demo.sh); configurable
+% parameters via OTT_* environment variables (ports, periods, timeouts).
+
+% ======================================================================
+\section{Tests and results}
+% ======================================================================
+% TODO: scenarios cenario1--3 (YAML), 8-case matrix (see context/scenarios.md
+% and runbook); metrics (frames received, gaps, recovery time after
+% failure); figures and tables with results; critical discussion of limitations.
+
+% ======================================================================
+\section{Conclusions and future work}
+% ======================================================================
+% TODO: summary of what was achieved against the requirements; honest limitations;
+% future work (richer cost metrics, security, scale).
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
