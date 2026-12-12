@@ -1,7 +1,7 @@
-% ESR TP2 — final report (group PL36 = PL3/G6)
+% ESR TP2 — final report (group PL36 = PL3/G36)
 % Format: LNCS article, max 12 pages
-% Compile with: make   (or: latexmk -pdf ESR-TP2-PL3-G6-Rel.tex)
-% The generated PDF is named ESR-TP2-PL3-G6-Rel.pdf — submission name on Blackboard.
+% Compile with: make   (or: latexmk -pdf ESR-TP2-PL3-G36-Rel.tex)
+% The generated PDF is named ESR-TP2-PL3-G36-Rel.pdf — submission name on Blackboard.
 \documentclass[runningheads]{llncs}
 
 \usepackage[T1]{fontenc}
@@ -28,29 +28,24 @@
 \title{Over the top networking for streaming video}
 \titlerunning{OTT over application-layer overlay}
 
-% TODO: replace with the names of the PL36 group members
-\author{Team Member 1\thanks{University of Minho, Braga, Portugal.}
-\and Team Member 2
-\and Team Member 3}
+\author{Diogo Silva (PG63941)
+\and Isaías Machado (PG65416)
+\and Miguel Cuervo (E13431)}
 \authorrunning{Group PL36}
 
 \institute{Department of Informatics, University of Minho, Braga, Portugal\\
-\email{pgXXXXX@alunos.uminho.pt}}
+\email{pg63941@alunos.uminho.pt, pg65416@alunos.uminho.pt, e13431@alunos.uminho.pt}}
 
 \begin{document}
 
 \maketitle
 
 \begin{abstract}
-% TODO: summary of the problem (OTT delivery over an application-defined
-% overlay), the solution (per-flow forwarding table, replication,
-% self-healing) and the main results (8-case matrix on the CORE emulator).
-This report describes an OTT video streaming system running on an
-application-defined overlay: flows are the routed abstraction, and each node
-forwards frames per flow along the lowest-latency path learned from a
-distance-vector control plane over TCP, re-learning paths periodically after
-failures. The routing protocol is model checked with TLA+/TLC, and implemented
-in Java.
+This report describes an OTT video streaming system that runs on an
+application-defined overlay and routes video flows at the application level.
+Paths are learned by periodic flooding of route advertisements, with latency
+as the metric. The routing was model checked in TLA+ and implemented in
+Java.
 
 \keywords{application overlay \and flow forwarding \and routing control \and OTT streaming \and fault tolerance}
 \end{abstract}
@@ -58,16 +53,6 @@ in Java.
 % ======================================================================
 \section{Introduction}
 % ======================================================================
-% TODO: assignment context (ESR TP2); the problem of OTT delivery over a
-% logical network defined by the application; non-negotiable requirements:
-% dynamic join/leave, alternative routes, multiple clients, dynamically
-% monitored and updated routes; the group's contributions;
-% structure of the rest of the paper.
-% Topics:
-% - the overlay as a logical network: routing intelligence lives in the
-%   application, not in the network core
-% - flows, not hosts, are the routed abstraction (per-flow state as the
-%   unit of control)
 This report presents our solution for handling streaming routes at the
 application level: stream flows are routed based on latency.
 
@@ -86,7 +71,6 @@ problem can be avoided with adequate redundancy of routes and streamer servers.
 % ======================================================================
 \section{Solution architecture}
 % ======================================================================
-% TODO: add a topology figure (figures/); refine this draft.
 All nodes read the same shared configuration file (the scenario), which fixes
 each node's id, address, role (streamer server, client or relay) and links.
 
@@ -110,13 +94,8 @@ according to its per-flow forwarding table (Table~\ref{tab:flowentry}).
 % ======================================================================
 \section{Protocol specification}
 % ======================================================================
-% Topics:
-% - self-healing as continuous re-learning: advertise, monitor, converge on failure
-% - replication as a deliberate trade: bandwidth spent to buy continuity
 
 \subsection{Protocol message format}
-% TODO: common control envelope (JSON over TCP) and data packet header
-% (UDP); the table below lists the message types.
 
 \begin{table}[H]
 \centering
@@ -138,9 +117,6 @@ ANNOUNCE      & TCP & Advertisement of the flow $\rightarrow$ streamer-server ma
 \end{tabular}
 \end{table}
 
-% TODO: concrete formats (JSON envelope fields, UDP data-plane header:
-% type, flow id, frame number, timestamp).
-
 Each node keeps one entry per flow in its forwarding table:
 
 \begin{table}[H]
@@ -161,16 +137,18 @@ State        & Active (forwarding) or inactive (known but unused). \\
 \end{table}
 
 Every routing period, each node pushes its full state to every alive neighbour
-as an idempotent advert — one mechanism, two payloads. ROUTE\_ADVERT carries
-the routing table per streamer server (best path and accumulated cost, or an explicit
-no-route); it doubles as the neighbour heartbeat, and its payload carries a
-probe timestamp that the receiver echoes immediately as KEEPALIVE\_ACK, so each
-node measures every link's RTT with its own clock, and the smoothed one-way
-delay (RTT/2) is bucketed into the link cost that path costs accumulate.
-ANNOUNCE carries the flow-to-streamer-server map instead; a claim in it is
-trusted only from the neighbour this node routes through towards the claimed
-streamer server (the reverse path), so echoes die and a dead streamer server's
-flows vanish once its routes clear.
+as an advert — repeating it changes nothing — with one mechanism and two
+payloads.
+
+ROUTE\_ADVERT carries the routing table per streamer server: best path and
+accumulated cost, or an explicit no-route. It doubles as the neighbour
+heartbeat; its payload carries a probe timestamp that the receiver echoes
+immediately as KEEPALIVE\_ACK, so each node measures the link RTT with its
+own clock. The smoothed one-way delay (RTT/2) is bucketed into the link cost
+that path costs accumulate.
+
+ANNOUNCE carries the flow-to-streamer map instead and is propagated in the same
+way as ROUT\_ADVERT.
 
 A client activates a flow with WANT\_FLOW, which is routed hop-by-hop upstream
 towards the streamer server and installs the per-flow forwarding entries along the path;
@@ -179,27 +157,17 @@ WANT\_FLOW every refresh period, so after a reroute the next refresh
 re-establishes the flow without any client restart.
 
 \subsection{Interactions}
-% TODO: sequence diagrams (tikz or figures in figures/): node join/leave,
-% flow request and activation, route switch on node or link failure,
-% multiple clients at the same time.
-The interactions fall out of the periodic advertisements and the hop-by-hop
-flow requests. A node joins by announcing itself to its scenario neighbors and
-leaves with an explicit goodbye. A client activates a flow by sending a
-request that is routed hop-by-hop towards the streamer server, installing forwarding entries
-along the path; several clients can be attached to the same flow at the same
-time. When a node or link fails, the periodic advertisements from it stop, the
-neighbors recompute their routes, and the clients' periodic requests
-re-establish the flows over the new paths.
+As scenarios: a node joins by announcing itself to its scenario neighbours and
+leaves with an explicit goodbye. A client then activates a flow as described
+above; several clients can be attached to the same flow at the same time.
+When a node or link fails, the advertisements from it stop, the neighbours
+recompute their routes, and the flows re-establish over the new paths.
 
 % ======================================================================
 \section{Implementation}
 % ======================================================================
 
 \subsection{Details, parameters and libraries}
-% TODO: Java 21 + Maven; Jackson YAML (scenario reading); single
-% \texttt{ott} program (client and server, full-duplex); CORE emulator + Docker
-% in the testbed; deployment scripts (scripts/localhost-demo.sh); configurable
-% parameters via OTT_* environment variables (ports, periods, timeouts).
 The system is a single Java 21 program built with Maven: the same
 \texttt{ott} binary plays the roles of streamer server, client and relay, full-duplex,
 with the role fixed by the shared scenario file. Scenarios are read from YAML
@@ -235,8 +203,6 @@ the \texttt{OTT\_*} environment variables listed in Table~\ref{tab:config}.
 % ======================================================================
 \section{Tests and results}
 % ======================================================================
-% TODO: figures and tables with the concrete results; critical discussion
-% of the limitations.
 Validation has two parts. The routing protocol was model checked with TLA+/TLC:
 the specification formalizes the periodic flood together with node deaths, edge
 faults, heals and joins, and two concrete instances (a 3-node line and a 4-node
@@ -253,11 +219,6 @@ recovery time after the failure.
 % ======================================================================
 \section{Conclusions and future work}
 % ======================================================================
-% TODO: summary of what was achieved against the requirements; honest limitations;
-% future work (richer cost metrics, security, scale).
-% Topics:
-% - what "cheapest path" means once cost includes more than hop count
-% - honest limits and what would scale next
 We summarize what the solution achieves against the requirements — dynamic
 join/leave, alternative routes, multiple clients and dynamically monitored and
 updated routes. Once cost includes more
