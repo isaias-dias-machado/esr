@@ -44,11 +44,11 @@
 #   - every client attaches to the server with index
 #     `client index % server count`, so with two servers the clients split
 #     across them (case 8 of the test matrix);
-#   - server 0 serves movie.Mjpeg + movie2.Mjpeg, every further server
-#     serves movie3.Mjpeg + movie4.Mjpeg PLUS movie.Mjpeg — the redundant
-#     flow, announced by both servers: while both live the registry picks
-#     the smallest id as owner (server 0), and on the owner's death the
-#     surviving claim takes over automatically (runbook case 9).
+#   - every server serves and announces the SAME four flows
+#     (movie.Mjpeg … movie4.Mjpeg) — the redundancy default of the demo:
+#     while all servers live the registry picks the smallest id as owner
+#     of each flow, and on an owner's death the surviving servers take over
+#     EVERY flow automatically (runbook case 9).
 #
 # Relay nodes run the real overlay process now: node mode (`ott <id>
 # <scenario>`) keeps the neighbour mesh alive with redial and HELLO/GOODBYE
@@ -173,19 +173,14 @@ index_of() {  # index_of <wanted> <candidate> ... — position in the list, or f
 # ---------------------------------------------------------------------
 
 server_videos() {  # server_videos <server index> — the --video flags
-    case "$1" in
-        0) echo "resorces/movie.Mjpeg resorces/movie2.Mjpeg" ;;
-        # The redundant flow: same content, same flow id, announced by both
-        # servers — the cross-server failover of runbook case 9.
-        *) echo "resorces/movie3.Mjpeg resorces/movie4.Mjpeg resorces/movie.Mjpeg" ;;
-    esac
+    # Identical for every server index — the redundancy default: each
+    # streamer serves ALL flows, so any server can take over any flow
+    # (the cross-server failover of runbook case 9).
+    echo "resorces/movie.Mjpeg resorces/movie2.Mjpeg resorces/movie3.Mjpeg resorces/movie4.Mjpeg"
 }
 
 server_announces() {  # server_announces <server index> — the flow ids it owns
-    case "$1" in
-        0) echo "movie.Mjpeg movie2.Mjpeg" ;;
-        *) echo "movie3.Mjpeg movie4.Mjpeg movie.Mjpeg (redundant)" ;;
-    esac
+    echo "movie.Mjpeg movie2.Mjpeg movie3.Mjpeg movie4.Mjpeg"
 }
 
 server_flows() {  # server_flows <server index> — the flows its clients ask for
