@@ -31,7 +31,6 @@
 \author{Diogo Silva (PG63941)
 \and Isaías Machado (PG65416)
 \and Miguel Cuervo (E13431)}
-\authorrunning{Group PL36}
 
 \institute{Department of Informatics, University of Minho, Braga, Portugal\\
 \email{pg63941@alunos.uminho.pt, pg65416@alunos.uminho.pt, e13431@alunos.uminho.pt}}
@@ -61,12 +60,13 @@ Our distributed application can handle the following fault model:
 \item Alternative routing on latency spikes
 \item Dynamic join/leave of nodes
 \item Node crash and recovery
-\item Catastrophic failures --- routing SPOF --- covered by redundant routes and streamer servers
+\item Catastrophic failures --- loss of a SPOF routing node --- covered by
+  redundant routes and streamer servers
 \end{itemize}
 
-Note that we do not create temporary edges between non neighbours to solve
-catastrophic crashes in this solution, we assume that for our program this
-problem can be avoided with adequate redundancy of routes and streamer servers.
+For catastrophic failures we do not create temporary edges between non
+neighbours, since this problem can be entirely avoided with adequate redundancy
+of routes and streamer servers.
 
 % ======================================================================
 \section{Solution architecture}
@@ -157,7 +157,7 @@ WANT\_FLOW every refresh period, so after a reroute the next refresh
 re-establishes the flow without any client restart.
 
 \subsection{Interactions}
-As scenarios: a node joins by announcing itself to its scenario neighbours and
+A node joins by announcing itself to its scenario neighbours and
 leaves with an explicit goodbye. A client then activates a flow as described
 above; several clients can be attached to the same flow at the same time.
 When a node or link fails, the advertisements from it stop, the neighbours
@@ -186,9 +186,7 @@ the \texttt{OTT\_*} environment variables listed in Table~\ref{tab:config}.
 \texttt{OTT\_ROUTING\_PERIOD\_MILLIS} & 500 & Routing round period; also the RTT probe rate. \\
 \texttt{OTT\_LIVENESS\_TIMEOUT\_MILLIS} & 2000 & Neighbour silence before a link is declared down. \\
 \texttt{OTT\_LIVENESS\_SWEEP\_MILLIS} & 100 & How often liveness deadlines are checked. \\
-\texttt{OTT\_LATENCY\_EWMA\_ALPHA} & 0.3 & Weight of each new RTT sample in the smoothed latency. \\
-\texttt{OTT\_LATENCY\_LOW\_THRESHOLD\_MILLIS} & 25 & One-way latency at/below this gives link cost 1. \\
-\texttt{OTT\_LATENCY\_HIGH\_THRESHOLD\_MILLIS} & 100 & One-way latency at/above this gives link cost 3. \\
+\texttt{OTT\_LATENCY\_EWMA\_ALPHA} & 0.3 & Weight of each new RTT sample in the smoothed latency. \\ \texttt{OTT\_LATENCY\_LOW\_THRESHOLD\_MILLIS} & 25 & One-way latency at/below this gives link cost 1. \\ \texttt{OTT\_LATENCY\_HIGH\_THRESHOLD\_MILLIS} & 100 & One-way latency at/above this gives link cost 3. \\
 \texttt{OTT\_CONNECT\_TIMEOUT\_MILLIS} & 2000 & How long one dial attempt may take. \\
 \texttt{OTT\_REDIAL\_DELAY\_MILLIS} & 1000 & Pause between redial attempts to a neighbour. \\
 \texttt{OTT\_HANDSHAKE\_TIMEOUT\_MILLIS} & 5000 & How long a peer may take to answer HELLO. \\
@@ -216,17 +214,89 @@ kill, multiple clients on the same flow and failover to the redundant streamer s
 For each case we observed routing-table convergence, frame delivery and the
 recovery time after the failure.
 
-% ======================================================================
-\section{Conclusions and future work}
-% ======================================================================
-We summarize what the solution achieves against the requirements — dynamic
-join/leave, alternative routes, multiple clients and dynamically monitored and
-updated routes. Once cost includes more
-than hop count, the meaning of the cheapest path changes accordingly. As future
-work we consider richer cost metrics, security of the control plane and larger
-scales.
+\subsection{Analytical model}
 
-\bibliographystyle{plain}
-\bibliography{references}
+Let $S$ be the number of streamer servers and $F$ the number of flows in the
+overlay. Message sizes measured on the wire (4-byte length prefix + JSON
+envelope) using the system's own codec; Table~\ref{tab:msgsizes}
+lists the sizes for payloads with $S=2$ and $F=4$.
+
+\begin{table}[H]
+\centering
+\caption{Measured wire sizes of the control messages, sent per neighbour per routing period (payloads with $S=2$ streamer servers, $F=4$ flows).}
+\label{tab:msgsizes}
+\begin{tabular}{@{}lp{4.6cm}l@{}}
+\toprule
+\textbf{Message} & \textbf{Count per neighbour per period} & \textbf{Wire size} \\
+\midrule
+ROUTE\_ADVERT & $S$ (one per streamer server) & $\approx 140$ B each \\
+ANNOUNCE & $1$ (whole flow map) & $\approx 140$ B \\
+KEEPALIVE\_ACK & $S$ (one per ROUTE\_ADVERT) & $84$ B each \\
+HELLO / GOODBYE / KEEPALIVE & on join / leave / keepalive & $62$--$65$ B \\
+WANT\_FLOW / LEAVE\_FLOW & on request / leave & $74$--$75$ B \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Per node $v$, the control-plane traffic $C_v$ per routing period $T_p$
+(Table~\ref{tab:config}, default 500 ms) is, with $\mathit{num\_neigh}(v)$ the number of
+neighbours of $v$ and $a$, $b$, $c$ the wire sizes of ROUTE\_ADVERT, ANNOUNCE
+and KEEPALIVE\_ACK (Table~\ref{tab:msgsizes}),
+\begin{equation}
+C_v = \mathit{num\_neigh}(v) \times \bigl(S \times a + b + S \times c\bigr),
+\end{equation}
+one ROUTE\_ADVERT per streamer server and one KEEPALIVE\_ACK per advert.
+Merging the two adverts into one message would save only the envelope, not the
+payloads. In cenario3 ($S=2$, $F=4$), node 5 with 5 neighbours sends
+$5 \times (2 \times 140 + 140 + 2 \times 84) \approx 2.9$ kB per period
+($\approx 5.9$ kB/s).
+
+A failure is detected after the liveness timeout $T_{\text{detect}}$ (default
+2000 ms); routes then converge in $O(D)$ flood rounds, one per routing period,
+where $D$ is the overlay diameter:
+\begin{equation}
+T_{\text{recovery}} \approx T_{\text{detect}} + D \times T_{p},
+\end{equation}
+plus at most one client refresh period for the flows to re-attach on the new
+path. In cenario3 the diameter is 4 (e.g.\ node 1 to node 9 via
+1--2--7--6--9), so $T_{\text{recovery}} \approx 2000 + 4 \times 500 = 4000$ ms.
+
+The configuration variables map onto these quantities directly
+(Table~\ref{tab:config}). The routing period $T_p$
+(\texttt{OTT\_ROUTING\_PERIOD\_MILLIS}) scales both: the control traffic rate
+is
+\begin{equation}
+R_v = C_v \div T_p,
+\end{equation}
+while the convergence term of $T_{\text{recovery}}$ grows as $D \times T_p$ —
+halving $T_p$ doubles the traffic rate and halves the convergence time. The
+liveness timeout $T_{\text{detect}}$ (\texttt{OTT\_LIVENESS\_TIMEOUT\_MILLIS})
+affects only recovery, and detection adds at most one sweep period
+(\texttt{OTT\_LIVENESS\_SWEEP\_MILLIS}). In cenario3 with defaults, node 5 sends $\approx 5.9$ kB/s and
+$T_{\text{recovery}} \approx 4000$ ms; with $T_p = 1000$ ms the traffic rate
+halves to $\approx 2.9$ kB/s and recovery grows to
+$2000 + 4 \times 1000 = 6000$ ms.
+
+\subsection{Latency measurement and bucketing}
+
+Each ROUTE\_ADVERT carries a probe timestamp; the receiver echoes it
+immediately as KEEPALIVE\_ACK, and the sender computes the link RTT $r$ with
+its own clock: $r = t_{\text{now}} - t_{\text{probe}}$. Per neighbour, RTT samples
+are smoothed with an EWMA of weight $\alpha$
+(\texttt{OTT\_LATENCY\_EWMA\_ALPHA}, default 0.3):
+\begin{equation}
+s \leftarrow (1-\alpha) \times s + \alpha \times r
+\end{equation}
+(first sample: $s = r$). The one-way latency estimate $\ell$ is half the
+smoothed RTT:
+\begin{equation}
+\ell = s \div 2.
+\end{equation}
+The link cost is a bucket of $\ell$ with hysteresis: bucket 1 if
+$\ell \le T_{\text{low}}$ and bucket 3 if $\ell \ge T_{\text{high}}$ (the two
+threshold variables of Table~\ref{tab:config}, defaults 25 ms and 100 ms);
+otherwise the previous bucket is kept (bucket 2 before any sample). Path
+costs accumulate these buckets, so a path of $k$ hops costs between $k$ and
+$3 \times k$.
 
 \end{document}
