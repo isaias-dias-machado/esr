@@ -144,7 +144,7 @@ ROUTE\_ADVERT carries the routing table per streamer server: best path and
 accumulated cost, or an explicit no-route. It doubles as the neighbour
 heartbeat; its payload carries a probe timestamp that the receiver echoes
 immediately as KEEPALIVE\_ACK, so each node measures the link RTT with its
-own clock. The smoothed one-way delay (RTT/2) is bucketed into the link cost
+own clock. The smoothed one-way delay (RTT/2, in µs) is the link cost
 that path costs accumulate.
 
 ANNOUNCE carries the flow-to-streamer map instead and is propagated in the same
@@ -186,7 +186,8 @@ the \texttt{OTT\_*} environment variables listed in Table~\ref{tab:config}.
 \texttt{OTT\_ROUTING\_PERIOD\_MILLIS} & 500 & Routing round period; also the RTT probe rate. \\
 \texttt{OTT\_LIVENESS\_TIMEOUT\_MILLIS} & 2000 & Neighbour silence before a link is declared down. \\
 \texttt{OTT\_LIVENESS\_SWEEP\_MILLIS} & 100 & How often liveness deadlines are checked. \\
-\texttt{OTT\_LATENCY\_EWMA\_ALPHA} & 0.3 & Weight of each new RTT sample in the smoothed latency. \\ \texttt{OTT\_LATENCY\_LOW\_THRESHOLD\_MILLIS} & 25 & One-way latency at/below this gives link cost 1. \\ \texttt{OTT\_LATENCY\_HIGH\_THRESHOLD\_MILLIS} & 100 & One-way latency at/above this gives link cost 3. \\
+\texttt{OTT\_LATENCY\_EWMA\_ALPHA} & 0.3 & Weight of each new RTT sample in the smoothed latency. \\
+\texttt{OTT\_LATENCY\_DEFAULT\_COST\_MICROS} & 1000 & Link cost before the first RTT sample; afterwards the cost is the smoothed one-way latency in µs (min 1). \\
 \texttt{OTT\_CONNECT\_TIMEOUT\_MILLIS} & 2000 & How long one dial attempt may take. \\
 \texttt{OTT\_REDIAL\_DELAY\_MILLIS} & 1000 & Pause between redial attempts to a neighbour. \\
 \texttt{OTT\_HANDSHAKE\_TIMEOUT\_MILLIS} & 5000 & How long a peer may take to answer HELLO. \\
@@ -277,11 +278,13 @@ $T_{\text{recovery}} \approx 4000$ ms; with $T_p = 1000$ ms the traffic rate
 halves to $\approx 2.9$ kB/s and recovery grows to
 $2000 + 4 \times 1000 = 6000$ ms.
 
-\subsection{Latency measurement and bucketing}
+\subsection{Latency measurement and cost}
 
 Each ROUTE\_ADVERT carries a probe timestamp; the receiver echoes it
 immediately as KEEPALIVE\_ACK, and the sender computes the link RTT $r$ with
-its own clock: $r = t_{\text{now}} - t_{\text{probe}}$. Per neighbour, RTT samples
+its own clock: $r = t_{\text{now}} - t_{\text{probe}}$, kept in microseconds
+(CORE configures link delays in µs, so the RTT is not truncated to ms).
+Per neighbour, RTT samples
 are smoothed with an EWMA of weight $\alpha$
 (\texttt{OTT\_LATENCY\_EWMA\_ALPHA}, default 0.3):
 \begin{equation}
@@ -292,11 +295,19 @@ smoothed RTT:
 \begin{equation}
 \ell = s \div 2.
 \end{equation}
-The link cost is a bucket of $\ell$ with hysteresis: bucket 1 if
-$\ell \le T_{\text{low}}$ and bucket 3 if $\ell \ge T_{\text{high}}$ (the two
-threshold variables of Table~\ref{tab:config}, defaults 25 ms and 100 ms);
-otherwise the previous bucket is kept (bucket 2 before any sample). Path
-costs accumulate these buckets, so a path of $k$ hops costs between $k$ and
-$3 \times k$.
+The link cost $w$ is $\ell$ itself, in microseconds, clamped to a minimum of 1
+so weights stay positive:
+\begin{equation}
+w = \max(1, \ell).
+\end{equation}
+The mapping is strictly monotone — no buckets, no hysteresis band — so on
+CORE, where link delays are exact, any difference between two routes appears
+directly in their accumulated path cost and the best route is unambiguous.
+Path costs accumulate the per-link costs, so a path of $k$ hops costs the sum
+of its one-way latencies in µs; only exactly equal totals tie, and those are
+broken deterministically by the smallest offering neighbour id. Before the
+first sample a link reports the default cost
+(\texttt{OTT\_LATENCY\_DEFAULT\_COST\_MICROS}, default 1000 µs — the honest
+``unknown'').
 
 \end{document}

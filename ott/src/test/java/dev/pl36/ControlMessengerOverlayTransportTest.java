@@ -55,7 +55,7 @@ class ControlMessengerOverlayTransportTest {
 
         assertEquals(List.of(new RouteAdvert(4, List.of(2, 4), 1)), b.received(),
                 "the receiver sees the decoded advert, no probe field");
-        assertTrue(a.costs().smoothedLatencyMillis(2) >= 0,
+        assertTrue(a.costs().smoothedLatencyMicros(2) >= 0,
                 "the immediate echo fed the sender an RTT sample");
         assertTrue(b.liveness().isAlive(1), "the advert refreshes the receiver's liveness");
     }

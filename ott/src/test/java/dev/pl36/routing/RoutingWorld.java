@@ -22,8 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * faults (EdgeFault/HealEdge as the environment).</p>
  *
  * <p>Invariants: the oracle weights map mirrors the nodes' actual
- * buckets — DEFAULT_BUCKET (2) everywhere except where a test injects
- * a fault, so the oracle and the implementation agree on the world.</p>
+ * costs — DEFAULT_COST_MICROS (1000 µs) everywhere except where a test
+ * injects a latency fault, so the oracle and the implementation agree on
+ * the world.</p>
  *
  * <p>Failure modes: assertion failures carry the offending node/server
  * in their message.</p>
@@ -42,7 +43,7 @@ final class RoutingWorld {
         this.topology = topology;
         this.clock = new FakeClock();
         this.transport = new FakeTransport(clock, 42);
-        this.oracleWeights = RoutingOracle.uniformWeights(topology, LatencyCostService.DEFAULT_BUCKET);
+        this.oracleWeights = RoutingOracle.uniformWeights(topology, LatencyCostService.DEFAULT_COST_MICROS);
         for (int id : sortedIds()) {
             nodes.put(id, new RoutingNode(id, topology, transport, clock));
         }
@@ -91,24 +92,28 @@ final class RoutingWorld {
         return new HashMap<>(oracleWeights);
     }
 
-    /** Set the ORACLE weight of a link (tests keep it in sync with injections). */
-    void setOracleWeight(int a, int b, int bucket) {
-        oracleWeights.put(RoutingOracle.Link.of(a, b), bucket);
+    /** Set the ORACLE weight of a link in µs (injectRtt syncs it automatically). */
+    void setOracleWeight(int a, int b, int weightMicros) {
+        oracleWeights.put(RoutingOracle.Link.of(a, b), weightMicros);
     }
 
     /**
-     * Inject an RTT burst on a link — both endpoints, ten samples, enough
-     * for the EWMA to settle: a latency fault (300ms) or a restore (40ms).
+     * Inject an RTT burst on a link — both endpoints, forty samples, enough
+     * for the EWMA to settle within ~1 µs: a latency fault (300_000 µs RTT)
+     * or a restore (2_000 µs RTT). Afterwards the oracle weight of the
+     * link is synced to the endpoints' actual cost, so oracle and
+     * implementation always agree on the world.
      */
-    void injectRtt(int a, int b, long rttMillis) {
-        for (int i = 0; i < 10; i++) {
+    void injectRtt(int a, int b, long rttMicros) {
+        for (int i = 0; i < 40; i++) {
             if (!crashed.contains(a)) {
-                node(a).costs().noteRttSample(b, rttMillis);
+                node(a).costs().noteRttSample(b, rttMicros);
             }
             if (!crashed.contains(b)) {
-                node(b).costs().noteRttSample(a, rttMillis);
+                node(b).costs().noteRttSample(a, rttMicros);
             }
         }
+        oracleWeights.put(RoutingOracle.Link.of(a, b), node(a).costs().weight(b));
     }
 
     /** Advance in 100ms steps, asserting ValidPaths after every step. */

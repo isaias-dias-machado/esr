@@ -27,7 +27,8 @@ class ConvergenceIntegrationTest {
         world.advanceToAssertingInvariants(3 * PERIOD);
         world.assertPostCondition();
 
-        assertEquals(Optional.of(new RouteEntry(3, java.util.List.of(1, 2, 3), 4)),
+        assertEquals(Optional.of(new RouteEntry(3, java.util.List.of(1, 2, 3),
+                        2L * LatencyCostService.DEFAULT_COST_MICROS)),
                 world.node(1).table().route(3));
     }
 
@@ -89,8 +90,7 @@ class ConvergenceIntegrationTest {
         world.advanceToAssertingInvariants(3 * PERIOD);
         assertEquals(java.util.List.of(1, 2, 4), world.node(1).table().route(4).orElseThrow().path());
 
-        world.injectRtt(1, 2, 300);            // EdgeFault: the link degrades
-        world.setOracleWeight(1, 2, LatencyCostService.MAX_WEIGHT);
+        world.injectRtt(1, 2, 300_000);        // EdgeFault: the link degrades (RTT 300 ms)
         world.advanceToAssertingInvariants(3 * PERIOD + TIMEOUT + 3 * PERIOD);
 
         assertEquals(java.util.List.of(1, 3, 4), world.node(1).table().route(4).orElseThrow().path(),
@@ -104,12 +104,10 @@ class ConvergenceIntegrationTest {
     void latencyRestoreSwitchesItBack() {
         RoutingWorld world = new RoutingWorld(TopologyFixtures.square4());
         world.advanceToAssertingInvariants(3 * PERIOD);
-        world.injectRtt(1, 2, 300);
-        world.setOracleWeight(1, 2, LatencyCostService.MAX_WEIGHT);
+        world.injectRtt(1, 2, 300_000);        // EdgeFault: RTT 300 ms
         world.advanceToAssertingInvariants(3 * PERIOD + TIMEOUT + 3 * PERIOD);
 
-        world.injectRtt(1, 2, 40);             // HealEdge: the link recovers
-        world.setOracleWeight(1, 2, 1);
+        world.injectRtt(1, 2, 2_000);           // HealEdge: back to the 1 ms one-way baseline
         world.advanceToAssertingInvariants(3 * PERIOD + TIMEOUT + 6 * PERIOD);
 
         assertEquals(java.util.List.of(1, 2, 4), world.node(1).table().route(4).orElseThrow().path(),

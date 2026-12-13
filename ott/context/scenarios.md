@@ -250,9 +250,9 @@ SnakeYAML jars (`resorces/` beside them).
   OSPF-healed underlay path, and the client's periodic refresh
   re-establishes the flows — expect a freeze, then resumption;
 - **routes updated as conditions change (FM-04)** — CORE only: change a
-  link's delay mid-run (right-click → configure) and observe the flow
-  rerouting: the RTT-driven link costs are live — a one-way delay at or
-  above `OTT_LATENCY_HIGH_THRESHOLD_MILLIS` (default 100 ms) moves the
-  link to cost bucket 3 and the routes flip where an alternative exists
-  (scenario 3's client-9 paths are the showcase); the interest sweep then
-  garbage-collects the orphaned old path.
+  link's delay mid-run (right-click → configure, delay is in µs) and
+  observe the flow rerouting: the RTT-driven link cost is the smoothed
+  one-way latency in µs, so ANY delay change moves the cost by exactly
+  half its RTT delta — no bucket, no deadband, no ambiguity about which
+  route is best (scenario 3's client-9 paths are the showcase); the
+  interest sweep then garbage-collects the orphaned old path.

@@ -6,16 +6,17 @@ package dev.pl36.routing;
  * by the composition root, never from inside this package, so the routing
  * brain stays testable without touching the environment).
  *
- * <p>Purpose: carry the six routing timers that {@link RoutingNode} needs
+ * <p>Purpose: carry the routing knobs that {@link RoutingNode} needs
  * to build its {@link LivenessService} and {@link LatencyCostService}: the
  * LearnPath/advertise period (which is also the RTT probe rate — probes
  * piggyback on adverts), the neighbour-timeout and its sweep period, and
- * the latency-to-cost mapping (EWMA smoothing and the two one-way
- * thresholds).</p>
+ * the latency-to-cost mapping (EWMA smoothing plus the default cost
+ * reported before the first sample; the cost itself is the measured
+ * one-way latency in µs, so no thresholds exist).</p>
  *
  * <p>Invariants: every period is positive; the EWMA alpha is strictly
- * between 0 and 1; the low threshold is at or below the high one. The
- * constructor rejects anything else with IllegalArgumentException.</p>
+ * between 0 and 1; the default cost is positive. The constructor rejects
+ * anything else with IllegalArgumentException.</p>
  *
  * <p>Failure modes: none at runtime — this is a plain value object; bad
  * values fail fast at construction.</p>
@@ -24,8 +25,7 @@ public record RoutingConfig(long routingPeriodMillis,
                              long livenessTimeoutMillis,
                              long livenessSweepPeriodMillis,
                              double latencyEwmaAlpha,
-                             long latencyLowThresholdMillis,
-                             long latencyHighThresholdMillis) {
+                             long latencyDefaultCostMicros) {
 
     /** The built-in defaults, one per component constant (the single source of truth). */
     public static final RoutingConfig DEFAULTS = new RoutingConfig(
@@ -33,27 +33,19 @@ public record RoutingConfig(long routingPeriodMillis,
             LivenessService.DEFAULT_TIMEOUT_MILLIS,
             LivenessService.DEFAULT_SWEEP_PERIOD_MILLIS,
             LatencyCostService.DEFAULT_EWMA_ALPHA,
-            LatencyCostService.DEFAULT_LOW_THRESHOLD_MILLIS,
-            LatencyCostService.DEFAULT_HIGH_THRESHOLD_MILLIS);
+            LatencyCostService.DEFAULT_COST_MICROS);
 
     /**
      * Purpose: validate the knobs at construction time.
      *
-     * @throws IllegalArgumentException on a non-positive period, an alpha
-     *                                  outside (0, 1) or a low threshold
-     *                                  above the high one
+     * @throws IllegalArgumentException on a non-positive period or default
+     *                                  cost, or an alpha outside (0, 1)
      */
     public RoutingConfig {
         requirePositive(routingPeriodMillis, "routing period");
         requirePositive(livenessTimeoutMillis, "liveness timeout");
         requirePositive(livenessSweepPeriodMillis, "liveness sweep period");
-        requirePositive(latencyLowThresholdMillis, "latency low threshold");
-        requirePositive(latencyHighThresholdMillis, "latency high threshold");
-        if (latencyLowThresholdMillis > latencyHighThresholdMillis) {
-            throw new IllegalArgumentException(
-                    "latency low threshold must not exceed the high one: "
-                            + latencyLowThresholdMillis + " > " + latencyHighThresholdMillis);
-        }
+        requirePositive(latencyDefaultCostMicros, "latency default cost");
         if (latencyEwmaAlpha <= 0.0 || latencyEwmaAlpha >= 1.0) {
             throw new IllegalArgumentException(
                     "latency EWMA alpha must be strictly between 0 and 1, got: " + latencyEwmaAlpha);

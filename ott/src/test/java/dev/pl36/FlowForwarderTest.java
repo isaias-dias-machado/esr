@@ -2,6 +2,7 @@ package dev.pl36;
 
 import dev.pl36.net.DataPacketHeader;
 import dev.pl36.net.api.DataChannelListener;
+import dev.pl36.routing.LatencyCostService;
 import dev.pl36.routing.TopologyFixtures;
 import org.junit.jupiter.api.Test;
 
@@ -67,7 +68,7 @@ class FlowForwarderTest {
         assertEquals(Set.of(MOVIE), world.forwarder(1).wantedFlows());
 
         // The relay: Origin is the live parent (3), Cost the live route cost.
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 3,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 3,
                 List.of(1), FlowEntry.State.ACTIVE)),
                 world.forwarder(2).entryFor(MOVIE));
 
@@ -90,7 +91,7 @@ class FlowForwarderTest {
         assertEquals(Optional.of(FlowEntry.local(MOVIE, List.of(2))),
                 world.forwarder(3).entryFor(MOVIE),
                 "the periodic refresh must activate the flow once the owner is known");
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 3,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 3,
                 List.of(1), FlowEntry.State.ACTIVE)),
                 world.forwarder(2).entryFor(MOVIE));
     }
@@ -104,7 +105,7 @@ class FlowForwarderTest {
         world.forwarder(4).want(MOVIE);
         world.clock.advanceTo(3 * period());
 
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 1,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 1,
                 List.of(3, 4), FlowEntry.State.ACTIVE)),
                 world.forwarder(2).entryFor(MOVIE),
                 "the branch point replicates to both downstream clients");
@@ -141,7 +142,7 @@ class FlowForwarderTest {
         world.crash(4); // silent KillNode of one of the two clients
         world.clock.advanceTo(4 * period() + livenessTimeout());
 
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 1,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 1,
                 List.of(3), FlowEntry.State.ACTIVE)),
                 world.forwarder(2).entryFor(MOVIE),
                 "the dead client is pruned, the live one keeps the flow");
@@ -161,7 +162,7 @@ class FlowForwarderTest {
                 Map.of(4, Map.of(MOVIE, MOVIE_FILE)), NO_FRAMES);
         world.forwarder(1).want(MOVIE);
         world.clock.advanceTo(3 * period());
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 4,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 4,
                 List.of(1), FlowEntry.State.ACTIVE)),
                 world.forwarder(2).entryFor(MOVIE),
                 "the tie-break routes the activation via relay 2 first");
@@ -171,7 +172,7 @@ class FlowForwarderTest {
         world.clock.advanceTo(4 * period() + livenessTimeout() + 2 * period());
 
         assertTrue(world.forwarder(2).entryFor(MOVIE).isEmpty());
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 4,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 4,
                 List.of(1), FlowEntry.State.ACTIVE)),
                 world.forwarder(3).entryFor(MOVIE),
                 "the client's periodic refresh must walk the new path");
@@ -191,9 +192,9 @@ class FlowForwarderTest {
 
         // A latency fault flips the client's route away from relay 2 —
         // relay 2's entry is now orphaned (no refresh passes through it).
-        world.injectRtt(1, 2, 300);
+        world.injectRtt(1, 2, 300_000); // 300 ms RTT fault on link 1-2
         world.clock.advanceTo(4 * period());
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 4,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 4,
                 List.of(1), FlowEntry.State.ACTIVE)),
                 world.forwarder(3).entryFor(MOVIE),
                 "after the flip the new path is live immediately");
@@ -204,7 +205,7 @@ class FlowForwarderTest {
 
         assertTrue(world.forwarder(2).entryFor(MOVIE).isEmpty(),
                 "the orphaned entry must be swept, not kept forever");
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 4,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 4,
                 List.of(1), FlowEntry.State.ACTIVE)),
                 world.forwarder(3).entryFor(MOVIE),
                 "the live path must survive the sweep untouched");
@@ -241,7 +242,7 @@ class FlowForwarderTest {
 
         assertEquals(java.util.Optional.of(5), world.registry(3).serverOf(MOVIE),
                 "the dead owner's claims vanished — the surviving server owns the flow");
-        assertEquals(Optional.of(new FlowEntry(MOVIE, 2, FlowEntry.Origin.REMOTE, 5,
+        assertEquals(Optional.of(new FlowEntry(MOVIE, LatencyCostService.DEFAULT_COST_MICROS, FlowEntry.Origin.REMOTE, 5,
                 List.of(3), FlowEntry.State.ACTIVE)),
                 world.forwarder(4).entryFor(MOVIE),
                 "the client's periodic refresh rebuilt the path on server 5's tree");

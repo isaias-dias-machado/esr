@@ -137,10 +137,10 @@ final class OverlayWorld {
         dataMessengers.get(id).close();
     }
 
-    /** Inject an RTT burst on one endpoint of a link (a latency fault, G6-style). */
-    void injectRtt(int fromId, int toId, long rttMillis) {
+    /** Inject an RTT burst (µs) on one endpoint of a link (a latency fault, G6-style). */
+    void injectRtt(int fromId, int toId, long rttMicros) {
         for (int i = 0; i < 10; i++) {
-            node(fromId).costs().noteRttSample(toId, rttMillis);
+            node(fromId).costs().noteRttSample(toId, rttMicros);
         }
     }
 

@@ -75,7 +75,7 @@ public final class RoutingNode {
         this.liveness = new LivenessService(topology.neighboursOf(selfId),
                 config.livenessTimeoutMillis(), config.livenessSweepPeriodMillis(), scheduler);
         this.costs = new LatencyCostService(config.latencyEwmaAlpha(),
-                config.latencyLowThresholdMillis(), config.latencyHighThresholdMillis());
+                config.latencyDefaultCostMicros());
         this.liveness.addListener(new NeighbourListener() {
             @Override
             public void onNeighbourUp(int neighbourId) {

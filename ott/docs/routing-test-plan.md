@@ -28,8 +28,7 @@ assertions are the contract.
 | FLOOD_PERIOD_MILLIS (= heartbeat period) | 500 | Fairness: LearnPath fires every period |
 | LIVENESS_TIMEOUT_MILLIS | 2000 | KillNode detection (silence ⇒ down) |
 | EWMA alpha | 0.3 | — |
-| One-way thresholds T1 / T2 (on RTT/2) | 25 / 100 ms | HealEdge / EdgeFault bucket crossings |
-| Buckets | 1..3, default 2 until first sample | WeightRange, MaxWeight = 3 |
+| Link cost | smoothed one-way latency in µs (RTT/2), min 1; default 1000 µs until first sample | weights (positive); WeightRange {1,2,3} stays the spec's abstract model |
 
 ## Fixtures
 
@@ -49,7 +48,7 @@ assertions are the contract.
 | LearnPath (replace) | full recompute, never min(old,new) | G3, G6 |
 | KillNode | GOODBYE/EOF = instant down; silence = down at timeout | G4, G6 |
 | JoinNode (fresh) | rejoins empty; learns within bound | G4, G6 |
-| EdgeFault / HealEdge | EWMA bucket crossings with hysteresis; reset on reconnect | G5, G6 |
+| EdgeFault / HealEdge | measured latency rise/fall moves the µs cost monotonically; reset on reconnect | G5, G6 |
 | Fairness | the timer fires every period, unconditionally | G8 |
 | Mensagens | loss/reorder/duplication delay learning, never corrupt it | G7 |
 | PostCondition / Property | convergence after the last fault, within the documented bound | G6 |
@@ -97,12 +96,13 @@ assertions are the contract.
 - any control message refreshes (ping, echo, advert, WANT_FLOW)
 - up again ⇒ fresh: nothing known about its routes until its adverts arrive
 
-### G5 LatencyCostServiceTest — weights from RTT samples
-- default bucket 2 until the first sample
-- hysteresis band: ≤25⇒1, ≥100⇒3, between keeps the previous bucket (both directions)
-- one 500 ms outlier among 10 ms samples does not flip the bucket (EWMA damping)
+### G5 LatencyCostServiceTest — costs from RTT samples (µs, no buckets)
+- default cost 1000 µs until the first sample (configurable)
+- cost = smoothed one-way latency in µs (RTT/2): RTT 20 ms ⇒ cost 10 000
+- sensitivity: +2 µs RTT ⇒ +1 µs one-way ⇒ cost changes — every µs counts (CORE demo)
+- clamp: RTT ~0 ⇒ cost 1 (a link is never free)
+- one 500 ms outlier among 20 ms samples moves the cost only by its EWMA share (α·spike), never the full spike
 - reset to default on reconnect
-- RTT 200 ms ⇒ one-way 100 ms ⇒ bucket 3
 
 ### G6 ConvergenceIntegrationTest — the property tests (FakeClock)
 Every scenario asserts TypeOK/ValidPaths after each tick, then
@@ -139,7 +139,7 @@ PostCondition for all nodes by the bound:
 - improvement-only updates (count-to-infinity): killed by G6 server-death
 - event-only routing (no timer): killed by G8 plus the staleness cases
 - arbitrary tie-breaks: pinned by G1/G6
-- bucket flapping: killed by G5 hysteresis
+- cost flapping on measurement noise: damped by G5's EWMA (no deadband — on CORE delays are exact, so small real changes must stay visible)
 
 (The rejected min(old,new) rationale lives in spec.tla's LearnPath
 comment; `docs/routing_specification.txt` is its superseded tombstone.)

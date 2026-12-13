@@ -62,7 +62,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Streaming defaults (push destination {@code 127.0.0.1:25000}, video
  * {@code resorces/movie.Mjpeg}, flow {@code movie.Mjpeg}, 10 fps, client
  * listen port 25000, control port 25001) are overridable by CLI flags;
- * every timer of the program (routing periods, liveness, latency buckets,
+ * every timer of the program (routing periods, liveness, latency cost,
  * messenger lifecycle, frame rate) is additionally configurable through
  * {@code OTT_*} environment variables — the full list is part of the CLI
  * help. {@code --video}, {@code --want} and {@code --flow} repeat;
@@ -123,8 +123,8 @@ public class Main {
               OTT_LIVENESS_TIMEOUT_MILLIS=2000         routing: neighbour silence before TIMEOUT
               OTT_LIVENESS_SWEEP_MILLIS=100            routing: how often liveness deadlines are checked
               OTT_LATENCY_EWMA_ALPHA=0.3               routing: weight of each RTT sample in the smoothed latency
-              OTT_LATENCY_LOW_THRESHOLD_MILLIS=25      routing: one-way latency at/below -> link cost 1
-              OTT_LATENCY_HIGH_THRESHOLD_MILLIS=100    routing: one-way latency at/above -> link cost 3
+              OTT_LATENCY_DEFAULT_COST_MICROS=1000    routing: link cost before the first RTT sample (µs);
+                                                           afterwards cost = smoothed one-way latency in µs (min 1)
               OTT_CONNECT_TIMEOUT_MILLIS=2000          net: how long one dial attempt may take
               OTT_REDIAL_DELAY_MILLIS=1000             net: pause between attempts to reach/reconnect a neighbour
               OTT_HANDSHAKE_TIMEOUT_MILLIS=5000        net: how long a peer may take to answer HELLO

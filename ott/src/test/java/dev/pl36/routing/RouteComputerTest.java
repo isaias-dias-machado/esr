@@ -41,7 +41,7 @@ class RouteComputerTest {
         }
     }
 
-    /** A test-fixed weight view, defaulting to bucket 1. */
+    /** A test-fixed weight view, defaulting to cost 1. */
     private record FixedCosts(Map<Integer, Integer> weights) implements LinkCostService {
         @Override
         public int weight(int neighbourId) {
@@ -49,7 +49,7 @@ class RouteComputerTest {
         }
 
         @Override
-        public long smoothedLatencyMillis(int neighbourId) {
+        public long smoothedLatencyMicros(int neighbourId) {
             return -1;
         }
     }

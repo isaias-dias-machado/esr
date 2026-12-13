@@ -157,7 +157,8 @@ public final class ControlMessengerOverlayTransport implements OverlayTransport,
                 noteHeard(fromNodeId);
                 long rttNanos = System.nanoTime() - Long.parseLong(message.payload());
                 if (costs != null) {
-                    costs.noteRttSample(fromNodeId, Math.round(rttNanos / 1_000_000.0));
+                    // keep microsecond resolution: CORE link delays are configured in µs
+                    costs.noteRttSample(fromNodeId, Math.round(rttNanos / 1_000.0));
                 }
             }
             default -> {
