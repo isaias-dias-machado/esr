@@ -25,8 +25,9 @@
   language=Java
 }
 
-\title{Over the top networking for streaming video}
+\title{Over the top networking for streaming video\\[2pt] \large Group PL36}
 \titlerunning{OTT over application-layer overlay}
+\authorrunning{PL36}
 
 \author{Diogo Silva (PG63941)
 \and Isaías Machado (PG65416)
@@ -46,7 +47,7 @@ Paths are learned by periodic flooding of route advertisements, with latency
 as the metric. The routing was model checked in TLA+ and implemented in
 Java.
 
-\keywords{application overlay \and flow forwarding \and routing control \and OTT streaming \and fault tolerance}
+\keywords{over the top network \and routing \and fault tolerance}
 \end{abstract}
 
 % ======================================================================
@@ -83,7 +84,7 @@ specified in Section~3.
 
 Routing follows the distributed distance-vector paradigm of Bellman-Ford: each
 node periodically advertises its best known route to each destination to its
-neighbors and recomputes its own routes from the advertisements it receives.
+neighbours and recomputes its own routes from the advertisements it receives.
 
 \subsection{Data plane}
 
@@ -105,9 +106,9 @@ according to its per-flow forwarding table (Table~\ref{tab:flowentry}).
 \toprule
 \textbf{Message} & \textbf{Transport} & \textbf{Purpose} \\
 \midrule
-HELLO         & TCP & Announce entry into the overlay and become a neighbor. \\
-GOODBYE       & TCP & Orderly exit; neighbors update immediately. \\
-KEEPALIVE     & TCP & Renew the neighbor link. \\
+HELLO         & TCP & Announce entry into the overlay and become a neighbour. \\
+GOODBYE       & TCP & Orderly exit; neighbours update immediately. \\
+KEEPALIVE     & TCP & Renew the neighbour link. \\
 KEEPALIVE\_ACK & TCP & Reply to KEEPALIVE (probe echo). \\
 ROUTE\_ADVERT & TCP & Periodic route advertisement (path + cost) per source. \\
 WANT\_FLOW    & TCP & Client requests a flow; routed hop-by-hop to the owning streamer server. \\
@@ -168,15 +169,16 @@ recompute their routes, and the flows re-establish over the new paths.
 % ======================================================================
 
 \subsection{Details, parameters and libraries}
-The system is a single Java 21 program built with Maven: the same
+The system is a single Java 21 program: the same
 \texttt{ott} binary plays the roles of streamer server, client and relay, full-duplex,
 with the role fixed by the shared scenario file. Scenarios are read from YAML
-with the Jackson library. Ports, periods and timeouts are configurable through
-the \texttt{OTT\_*} environment variables listed in Table~\ref{tab:config}.
+with the Jackson library. The periods, timeouts and latency parameters analysed below are
+configurable through the \texttt{OTT\_*} environment variables listed in
+Table~\ref{tab:config}.
 
 \begin{table}[H]
 \centering
-\caption{Configuration variables (\texttt{OTT\_*} environment variables) and their built-in defaults.}
+\caption{Configurable parameters used in the analysis (\texttt{OTT\_*} environment variables) and their built-in defaults.}
 \label{tab:config}
 \footnotesize
 \begin{tabular}{@{}llp{3.9cm}@{}}
@@ -188,13 +190,6 @@ the \texttt{OTT\_*} environment variables listed in Table~\ref{tab:config}.
 \texttt{OTT\_LIVENESS\_SWEEP\_MILLIS} & 100 & How often liveness deadlines are checked. \\
 \texttt{OTT\_LATENCY\_EWMA\_ALPHA} & 0.3 & Weight of each new RTT sample in the smoothed latency. \\
 \texttt{OTT\_LATENCY\_DEFAULT\_COST\_MICROS} & 1000 & Link cost before the first RTT sample; afterwards the cost is the smoothed one-way latency in µs (min 1). \\
-\texttt{OTT\_CONNECT\_TIMEOUT\_MILLIS} & 2000 & How long one dial attempt may take. \\
-\texttt{OTT\_REDIAL\_DELAY\_MILLIS} & 1000 & Pause between redial attempts to a neighbour. \\
-\texttt{OTT\_HANDSHAKE\_TIMEOUT\_MILLIS} & 5000 & How long a peer may take to answer HELLO. \\
-\texttt{OTT\_GOODBYE\_FLUSH\_MILLIS} & 500 & How long shutdown waits for GOODBYEs to be sent. \\
-\texttt{OTT\_TREE\_LOG\_PERIOD\_MILLIS} & 1000 & How often the routing-tree snapshot is logged. \\
-\texttt{OTT\_FLOW\_INTEREST\_TIMEOUT\_MILLIS} & 3000 & Lifetime of an unrefreshed per-flow entry. \\
-\texttt{OTT\_FPS} & 10 & Default frame rate (the \texttt{--fps} flag wins). \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -208,9 +203,8 @@ faults, heals and joins, and two concrete instances (a 3-node line and a 4-node
 square with an equal-cost tie-break) were checked exhaustively for the safety
 invariants and the convergence property under budgeted faults.
 
-On the empirical side, manual tests ran the three scenarios (cenario1--3) on
-localhost, every node of a scenario as a local process on a single host,
-exercising the cases of the test matrix: mid-stream join, graceful stop, abrupt
+On the empirical side, manual tests ran the three scenarios, exercising the
+cases of the test matrix: mid-stream join, graceful stop, abrupt
 kill, multiple clients on the same flow and failover to the redundant streamer server.
 For each case we observed routing-table convergence, frame delivery and the
 recovery time after the failure.
@@ -218,8 +212,7 @@ recovery time after the failure.
 \subsection{Analytical model}
 
 Let $S$ be the number of streamer servers and $F$ the number of flows in the
-overlay. Message sizes measured on the wire (4-byte length prefix + JSON
-envelope) using the system's own codec; Table~\ref{tab:msgsizes}
+overlay. Message sizes were measured on the wire; Table~\ref{tab:msgsizes}
 lists the sizes for payloads with $S=2$ and $F=4$.
 
 \begin{table}[H]
@@ -248,24 +241,25 @@ C_v = \mathit{num\_neigh}(v) \times \bigl(S \times a + b + S \times c\bigr),
 \end{equation}
 one ROUTE\_ADVERT per streamer server and one KEEPALIVE\_ACK per advert.
 Merging the two adverts into one message would save only the envelope, not the
-payloads. In cenario3 ($S=2$, $F=4$), node 5 with 5 neighbours sends
+payloads. In scenario 3 ($S=2$, $F=4$), node 5 with 5 neighbours sends
 $5 \times (2 \times 140 + 140 + 2 \times 84) \approx 2.9$ kB per period
 ($\approx 5.9$ kB/s).
 
 A failure is detected after the liveness timeout $T_{\text{detect}}$ (default
 2000 ms); routes then converge in $O(D)$ flood rounds, one per routing period,
-where $D$ is the overlay diameter:
+where $D$ is the overlay diameter, so the recovery time $T_{\text{recovery}}$ is
+approximately
 \begin{equation}
 T_{\text{recovery}} \approx T_{\text{detect}} + D \times T_{p},
 \end{equation}
 plus at most one client refresh period for the flows to re-attach on the new
-path. In cenario3 the diameter is 4 (e.g.\ node 1 to node 9 via
+path. In scenario 3 the diameter is 4 (e.g.\ node 1 to node 9 via
 1--2--7--6--9), so $T_{\text{recovery}} \approx 2000 + 4 \times 500 = 4000$ ms.
 
 The configuration variables map onto these quantities directly
 (Table~\ref{tab:config}). The routing period $T_p$
-(\texttt{OTT\_ROUTING\_PERIOD\_MILLIS}) scales both: the control traffic rate
-is
+(\texttt{OTT\_ROUTING\_PERIOD\_MILLIS}) scales both: the control traffic rate $R_v$
+per period is
 \begin{equation}
 R_v = C_v \div T_p,
 \end{equation}
@@ -273,25 +267,29 @@ while the convergence term of $T_{\text{recovery}}$ grows as $D \times T_p$ —
 halving $T_p$ doubles the traffic rate and halves the convergence time. The
 liveness timeout $T_{\text{detect}}$ (\texttt{OTT\_LIVENESS\_TIMEOUT\_MILLIS})
 affects only recovery, and detection adds at most one sweep period
-(\texttt{OTT\_LIVENESS\_SWEEP\_MILLIS}). In cenario3 with defaults, node 5 sends $\approx 5.9$ kB/s and
+(\texttt{OTT\_LIVENESS\_SWEEP\_MILLIS}). In scenario 3 with defaults, node 5 sends $\approx 5.9$ kB/s and
 $T_{\text{recovery}} \approx 4000$ ms; with $T_p = 1000$ ms the traffic rate
 halves to $\approx 2.9$ kB/s and recovery grows to
 $2000 + 4 \times 1000 = 6000$ ms.
 
 \subsection{Latency measurement and cost}
 
-Each ROUTE\_ADVERT carries a probe timestamp; the receiver echoes it
-immediately as KEEPALIVE\_ACK, and the sender computes the link round-trip
-time $r$ with its own clock: $r = t_{\text{now}} - t_{\text{probe}}$.
+Each ROUTE\_ADVERT carries a probe timestamp $t_{\text{probe}}$; the receiver
+echoes it immediately as KEEPALIVE\_ACK, and the sender computes the link
+round-trip time $r$ with its own clock as the difference between the current
+reading $t_{\text{now}}$ and the echoed timestamp:
+$r = t_{\text{now}} - t_{\text{probe}}$.
 
 Raw RTT samples are noisy — a single scheduling hiccup should not reroute
 traffic — so per neighbour the samples are smoothed with an Exponentially
-Weighted Moving Average (EWMA) of weight $\alpha$ (default 0.3):
+Weighted Moving Average (EWMA) of weight $\alpha$ (default 0.3), producing
+the smoothed RTT $s$:
 \begin{equation}
 s \leftarrow (1-\alpha) \times s + \alpha \times r
 \end{equation}
-(first sample: $s = r$). The EWMA keeps a memory of past samples while
-giving each new sample weight $\alpha$: one outlier moves the estimate only
+The EWMA has a memory of all past samples: one taken $i$ rounds ago still
+contributes with weight $\alpha (1-\alpha)^i$ (first sample: $s = r$).
+Giving each new sample weight $\alpha$, one outlier moves the estimate only
 by its $\alpha$-share of the spike, while a persistent change is followed
 within a few samples. The weight $\alpha$ trades responsiveness against
 smoothness — higher reacts faster, lower filters more.
@@ -300,18 +298,18 @@ The one-way latency estimate $\ell$ is half the smoothed RTT:
 \begin{equation}
 \ell = s \div 2.
 \end{equation}
-The link cost $w$ is the estimate itself, clamped to a minimum of 1 so a
-link is never free:
+The link cost $w$ is the estimate itself — cost and latency share the same
+time unit, one cost unit per unit of latency — clamped to the smallest
+positive value so a link is never free. Latencies ($r$, $s$, $\ell$) are
+measured in microseconds, the smallest unit used by default, so the "1"
+below is 1 µs:
 \begin{equation}
 w = \max(1, \ell).
 \end{equation}
-Because the mapping is strictly monotone — the cost is the measured
-latency itself, not a coarse bucket of it — any difference between two
-routes shows up in their accumulated path cost: a path of $k$ hops costs
-the sum of its per-link one-way estimates, i.e.\ its end-to-end one-way
-latency, so the best route is simply the lowest-cost one. Only exactly equal
-totals tie, and those are broken deterministically by the smallest offering
-neighbour id. Until the first sample arrives, a link reports a fixed default
-cost.
+Path costs accumulate per link, so the best route is the one with the
+lowest end-to-end one-way latency. If several routes have exactly the same
+cost, the tie is broken deterministically in favour of the route advertised
+by the neighbour with the smallest id. Until the first sample arrives, a link
+reports a fixed default cost.
 
 \end{document}
