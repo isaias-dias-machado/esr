@@ -144,7 +144,7 @@ ROUTE\_ADVERT carries the routing table per streamer server: best path and
 accumulated cost, or an explicit no-route. It doubles as the neighbour
 heartbeat; its payload carries a probe timestamp that the receiver echoes
 immediately as KEEPALIVE\_ACK, so each node measures the link RTT with its
-own clock. The smoothed one-way delay (RTT/2, in µs) is the link cost
+own clock. The smoothed one-way delay (RTT/2) is the link cost
 that path costs accumulate.
 
 ANNOUNCE carries the flow-to-streamer map instead and is propagated in the same
@@ -281,33 +281,37 @@ $2000 + 4 \times 1000 = 6000$ ms.
 \subsection{Latency measurement and cost}
 
 Each ROUTE\_ADVERT carries a probe timestamp; the receiver echoes it
-immediately as KEEPALIVE\_ACK, and the sender computes the link RTT $r$ with
-its own clock: $r = t_{\text{now}} - t_{\text{probe}}$, kept in microseconds
-(CORE configures link delays in µs, so the RTT is not truncated to ms).
-Per neighbour, RTT samples
-are smoothed with an EWMA of weight $\alpha$
-(\texttt{OTT\_LATENCY\_EWMA\_ALPHA}, default 0.3):
+immediately as KEEPALIVE\_ACK, and the sender computes the link round-trip
+time $r$ with its own clock: $r = t_{\text{now}} - t_{\text{probe}}$.
+
+Raw RTT samples are noisy — a single scheduling hiccup should not reroute
+traffic — so per neighbour the samples are smoothed with an Exponentially
+Weighted Moving Average (EWMA) of weight $\alpha$ (default 0.3):
 \begin{equation}
 s \leftarrow (1-\alpha) \times s + \alpha \times r
 \end{equation}
-(first sample: $s = r$). The one-way latency estimate $\ell$ is half the
-smoothed RTT:
+(first sample: $s = r$). The EWMA keeps a memory of past samples while
+giving each new sample weight $\alpha$: one outlier moves the estimate only
+by its $\alpha$-share of the spike, while a persistent change is followed
+within a few samples. The weight $\alpha$ trades responsiveness against
+smoothness — higher reacts faster, lower filters more.
+
+The one-way latency estimate $\ell$ is half the smoothed RTT:
 \begin{equation}
 \ell = s \div 2.
 \end{equation}
-The link cost $w$ is $\ell$ itself, in microseconds, clamped to a minimum of 1
-so weights stay positive:
+The link cost $w$ is the estimate itself, clamped to a minimum of 1 so a
+link is never free:
 \begin{equation}
 w = \max(1, \ell).
 \end{equation}
-The mapping is strictly monotone — no buckets, no hysteresis band — so on
-CORE, where link delays are exact, any difference between two routes appears
-directly in their accumulated path cost and the best route is unambiguous.
-Path costs accumulate the per-link costs, so a path of $k$ hops costs the sum
-of its one-way latencies in µs; only exactly equal totals tie, and those are
-broken deterministically by the smallest offering neighbour id. Before the
-first sample a link reports the default cost
-(\texttt{OTT\_LATENCY\_DEFAULT\_COST\_MICROS}, default 1000 µs — the honest
-``unknown'').
+Because the mapping is strictly monotone — the cost is the measured
+latency itself, not a coarse bucket of it — any difference between two
+routes shows up in their accumulated path cost: a path of $k$ hops costs
+the sum of its per-link one-way estimates, i.e.\ its end-to-end one-way
+latency, so the best route is simply the lowest-cost one. Only exactly equal
+totals tie, and those are broken deterministically by the smallest offering
+neighbour id. Until the first sample arrives, a link reports a fixed default
+cost.
 
 \end{document}
