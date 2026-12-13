@@ -43,8 +43,8 @@
 \begin{abstract}
 This report describes an OTT video streaming system that runs on an
 application-defined overlay and routes video flows at the application level.
-Paths are learned by periodic flooding of route advertisements, with latency
-as the metric. The routing was model checked in TLA+ and implemented in
+Paths are learned by periodic distance-vector route advertisements, with
+latency as the metric. The routing was model checked in TLA+ and implemented in
 Java.
 
 \keywords{over the top network \and routing \and fault tolerance}
@@ -55,6 +55,11 @@ Java.
 % ======================================================================
 This report presents our solution for handling streaming routes at the
 application level: stream flows are routed based on latency.
+
+For route construction we follow the first of the assignment's stage 2 strategies:
+the streamer server periodically announces its routes to the overlay, and a
+client activates a route by sending a request that follows the announced path
+back towards the server.
 
 Our distributed application can handle the following fault model:
 \begin{itemize}
@@ -89,8 +94,12 @@ neighbours and recomputes its own routes from the advertisements it receives.
 \subsection{Data plane}
 
 The data plane runs over UDP, which has no connection setup and no
-retransmission; lost frames are tolerated as gaps. Each node forwards frames
-according to its per-flow forwarding table (Table~\ref{tab:flowentry}).
+retransmission. The streamer server
+reads the video as a sequence of frames and sends one datagram per frame,
+tagged with the flow id and a per-flow sequence number that increases by one
+per frame. Each node forwards datagrams unchanged, by flow id, according
+to its per-flow forwarding table (Table~\ref{tab:flowentry}); the client
+uses the sequence number to detect losses.
 
 % ======================================================================
 \section{Protocol specification}
@@ -149,7 +158,7 @@ own clock. The smoothed one-way delay (RTT/2) is the link cost
 that path costs accumulate.
 
 ANNOUNCE carries the flow-to-streamer map instead and is propagated in the same
-way as ROUT\_ADVERT.
+way as ROUTE\_ADVERT.
 
 A client activates a flow with WANT\_FLOW, which is routed hop-by-hop upstream
 towards the streamer server and installs the per-flow forwarding entries along the path;
@@ -172,8 +181,9 @@ recompute their routes, and the flows re-establish over the new paths.
 The system is a single Java 21 program: the same
 \texttt{ott} binary plays the roles of streamer server, client and relay, full-duplex,
 with the role fixed by the shared scenario file. Scenarios are read from YAML
-with the Jackson library. The periods, timeouts and latency parameters analysed below are
-configurable through the \texttt{OTT\_*} environment variables listed in
+using a third party library. The periods, timeouts and latency parameters
+analysed below are configurable through the \texttt{OTT\_*} environment
+variables listed in
 Table~\ref{tab:config}.
 
 \begin{table}[H]
@@ -203,11 +213,15 @@ faults, heals and joins, and two concrete instances (a 3-node line and a 4-node
 square with an equal-cost tie-break) were checked exhaustively for the safety
 invariants and the convergence property under budgeted faults.
 
-On the empirical side, manual tests ran the three scenarios, exercising the
-cases of the test matrix: mid-stream join, graceful stop, abrupt
-kill, multiple clients on the same flow and failover to the redundant streamer server.
-For each case we observed routing-table convergence, frame delivery and the
-recovery time after the failure.
+On the empirical side, manual tests ran the three scenarios: scenario 1
+with 4 nodes (one streamer server, one relay, two clients), scenario 2 with
+6 nodes (one server, three relays, two clients) and scenario 3, a complex
+11-node overlay in which two streamer servers offer two distinct flows each
+(four flows in total) alongside four relays and five clients.
+These tests exercised mid-stream join, graceful stop, abrupt kill,
+multiple clients on the same flow and failover to the redundant streamer
+server; for each case we observed routing-table convergence, frame
+delivery and the recovery time after the failure.
 
 \subsection{Analytical model}
 
@@ -311,5 +325,21 @@ lowest end-to-end one-way latency. If several routes have exactly the same
 cost, the tie is broken deterministically in favour of the route advertised
 by the neighbour with the smallest id. Until the first sample arrives, a link
 reports a fixed default cost.
+
+% ======================================================================
+\section{Conclusions and future work}
+% ======================================================================
+The overlay routes stream flows at the application level with a
+latency-based distance-vector protocol on a reliable control channel and
+forwards frames on a best-effort data channel. Fault tolerance comes from
+the protocol itself: a failed link stops being advertised, routes recompute
+within a few routing periods and clients re-attach on the new path at their
+next refresh, while a redundant streamer server covers the loss of the
+primary one.
+
+Future work would extend the metric beyond latency --- bandwidth and jitter
+are measurable with the same probe mechanism --- and add congestion feedback
+from the data plane, so that routes also avoid loaded links, not only slow
+ones.
 
 \end{document}
