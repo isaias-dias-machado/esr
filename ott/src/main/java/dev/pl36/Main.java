@@ -13,6 +13,7 @@ import dev.pl36.routing.RoutingNode;
 import dev.pl36.routing.RoutingTable;
 import dev.pl36.routing.Topology;
 import dev.pl36.scenario.Node;
+import dev.pl36.scenario.NodeRole;
 import dev.pl36.scenario.Scenario;
 import dev.pl36.scenario.ScenarioParser;
 import dev.pl36.streaming.ConsoleFrameHandler;
@@ -38,9 +39,14 @@ import java.util.concurrent.atomic.AtomicReference;
  * The single deployable OTT program. Three modes:
  *
  * <ul>
- *   <li>{@code ott <node_id> <scenario.yaml>} — overlay node: parses the
- *       scenario, prints the local routing table, and connects to its
- *       neighbours over TCP until stopped (Ctrl-C sends GOODBYE).</li>
+ *   <li>{@code ott <node_id> <scenario.yaml>} — overlay node whose role is
+ *       read from the YAML, not the CLI: parses the scenario, prints the
+ *       local routing table, and connects to its neighbours over TCP until
+ *       stopped (Ctrl-C sends GOODBYE). A {@code server} node additionally
+ *       owns and announces the default flow and streams it as clients
+ *       activate it; a {@code client} node automatically wants the default
+ *       flow (activation refreshed every routing period); a {@code relay}
+ *       only forwards.</li>
  *   <li>{@code ott roles <scenario.yaml>} — print one {@code id role ip_addr}
  *       line per node (sorted by node id) so deployment scripts read the
  *       roles from the YAML instead of embedding a role table.</li>
@@ -102,8 +108,11 @@ public class Main {
 
     private static final String HELP = """
             usage:
-              ott <node_id> <scenario.yaml>            overlay node: print routing table, connect to the
-                                                       scenario neighbours over TCP, run until Ctrl-C
+              ott <node_id> <scenario.yaml>            overlay node; the role comes from the YAML:
+                                                       server owns/announces the default flow and streams it
+                                                       on activation, client automatically wants the default
+                                                       flow, relay only forwards; prints the routing table,
+                                                       connects to the scenario neighbours, runs until Ctrl-C
               ott roles <scenario.yaml>                print one "id role ip_addr" line per node (sorted by id), the
                                                        machine-readable form scripts/localhost-demo.sh consumes
               ott server [--video file]... [--flow id]... [--fps n] [--control port] [--dest host:port]
@@ -150,20 +159,21 @@ public class Main {
 
     /**
      * Purpose: overlay node mode — {@code ott <node_id> <scenario.yaml>}.
-     * Parses the scenario, prints the local routing table (each printed
-     * node carries its role), then joins the
+     * Parses the scenario, prints the local routing table, then joins the
      * overlay over TCP ({@link TcpControlMessenger}) and runs until stopped.
+     * The node's role is taken from the scenario YAML, so no role flag is
+     * needed on the CLI: a {@code server} node owns the default flow
+     * ({@link #DEFAULT_VIDEO_FILE} served as {@link #DEFAULT_FLOW_ID}),
+     * announces it to the overlay and streams it as clients activate it;
+     * a {@code client} node wants the default flow automatically (the
+     * activation is refreshed every routing period — the self-healing) and
+     * logs every frame/gap; a {@code relay} only forwards. Streaming
+     * therefore starts by itself once the scenario's nodes are up.
      *
-     * <p>Every neighbour up/down is logged by the transport; the listener
-     * here adds the list of neighbours connected after each change. Ctrl-C
+     * <p>Every neighbour up/down is logged by the transport. Ctrl-C
      * (SIGINT) and {@code kill} (SIGTERM) run a shutdown hook that closes the
      * messenger, so neighbours receive a GOODBYE; {@code kill -9} (SIGKILL)
      * runs no code, and neighbours detect the loss by EOF instead.</p>
-     *
-     * <p>The node also opens its UDP data channel ({@link UdpDataTransport})
-     * on the same port. Not wired yet: routing and streaming — the control
-     * listener only logs messages and the data listener only counts
-     * datagrams per neighbour (totals printed on exit).</p>
      */
     private static void runNode(String[] args, OttConfig config) throws InterruptedException {
         if (args.length != 2) {
@@ -177,9 +187,39 @@ public class Main {
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+        Node self = scenario.nodes().stream()
+                .filter(node -> node.id() == selfId)
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "node id " + selfId + " is not declared in scenario " + args[1]));
 
-        OverlayWiring overlay = OverlayWiring.start(selfId, scenario, config, Map.of(), 0);
+        // The role comes from the YAML: servers own (and announce) the default
+        // flow and stream it on activation, clients want it, relays just
+        // forward — so streaming starts automatically, with no CLI role.
+        long framePeriodMillis = 1000L / config.framesPerSecond();
+        Map<String, Path> ownedVideos = self.role() == NodeRole.SERVER
+                ? Map.of(DEFAULT_FLOW_ID, Path.of(DEFAULT_VIDEO_FILE))
+                : Map.of();
+
+        OverlayWiring overlay = OverlayWiring.start(selfId, scenario, config, ownedVideos, framePeriodMillis);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(selfId), "ott-shutdown"));
+
+        switch (self.role()) {
+            case SERVER -> System.out.printf(
+                    "node %d: role server — owns flow '%s' (%s), announced to the overlay; "
+                            + "streams as clients activate it%n",
+                    selfId, DEFAULT_FLOW_ID, DEFAULT_VIDEO_FILE);
+            case CLIENT -> {
+                StreamSink sink = new StreamSink(DEFAULT_FLOW_ID, new ConsoleFrameHandler());
+                overlay.flowForwarder().setFrameHandler(DEFAULT_FLOW_ID, sink);
+                overlay.flowForwarder().want(DEFAULT_FLOW_ID);
+                System.out.printf(
+                        "node %d: role client — wants flow '%s' over the overlay (activation refreshed "
+                                + "every %d ms; frames arrive on the scenario data port)%n",
+                        selfId, DEFAULT_FLOW_ID, config.routing().routingPeriodMillis());
+            }
+            case RELAY -> System.out.printf("node %d: role relay — forwarding only%n", selfId);
+        }
 
         // The messenger's threads are virtual (daemon) threads and do not keep
         // the JVM alive, so the main thread waits here until the process is
