@@ -138,7 +138,8 @@ public class Main {
               OTT_REDIAL_DELAY_MILLIS=1000             net: pause between attempts to reach/reconnect a neighbour
               OTT_HANDSHAKE_TIMEOUT_MILLIS=5000        net: how long a peer may take to answer HELLO
               OTT_GOODBYE_FLUSH_MILLIS=500             net: how long close() waits for GOODBYEs to leave
-              OTT_TREE_LOG_PERIOD_MILLIS=1000          node modes: how often the routing-tree snapshot is logged
+              OTT_TREE_LOG_PERIOD_MILLIS=1000          node modes: how often the routing table is checked; on any
+                                                       change it is reprinted (numbered, one line per server)
               OTT_FLOW_INTEREST_TIMEOUT_MILLIS=3000    flow layer: unrefreshed per-flow entry lifetime (sweep)
               OTT_FPS=10                              streaming: default frame rate (--fps wins)
             """;
@@ -263,7 +264,7 @@ public class Main {
      * One process's routing-overlay wiring, shared by every mode that joins
      * the overlay (node, server, client): the messenger, the verified
      * RoutingNode with RTT-driven weights, the UDP data channel and the
-     * change-driven tree logger — the composition of Main that makes
+     * change-driven routing-table logger — the composition of Main that makes
      * tlaplus/spec.tla run for real.
      */
     private record OverlayWiring(RoutingNode node,
@@ -320,12 +321,13 @@ public class Main {
             });
             dataChannel.setListener(flowForwarder::onDatagram);
 
-            // The demo's most important evidence: the per-server trees (parent
-            // and children) plus the flow→server view, logged when they change
-            // rather than every period.
-            AtomicReference<String> lastTree = new AtomicReference<>("");
+            // The demo's most important evidence: the routing table, reprinted
+            // on every detected change — a numbered header plus one line per
+            // server entry, then the alive neighbours and the flow→server view.
+            AtomicLong changeSequence = new AtomicLong();
+            AtomicReference<String> lastSnapshot = new AtomicReference<>("");
             scheduler.scheduleAtFixedRate(config.treeLogPeriodMillis(), () ->
-                    logTreeIfChanged(selfId, node, topology, flowRegistry, lastTree));
+                    logTableIfChanged(selfId, node, topology, flowRegistry, changeSequence, lastSnapshot));
 
             messenger.start();
             node.start();
@@ -358,34 +360,49 @@ public class Main {
     }
 
     /**
-     * Purpose: print the per-server routing trees (path, cost, parent and
-     * children — the professor's most-wanted evidence) plus the flow→server
-     * view, when they change, so the log stays sparse while every reroute
-     * and every learned flow is visible.
+     * Purpose: reprint the node's routing table whenever it changes. Every
+     * detected change prints a header line carrying the change's sequence
+     * number ({@code table change #N:}), then ONE LINE PER SERVER ENTRY —
+     * path, cost, parent and children (the professor's most-wanted
+     * evidence) — and a final line with the alive neighbours and the
+     * flow→server view. The snapshot comparison keeps the log sparse:
+     * an unchanged table is not reprinted, so every printed block is a
+     * real change — a reroute, a cost update from a new RTT sample, a lost
+     * route, a learned flow.
      */
-    private static void logTreeIfChanged(int selfId, RoutingNode node, Topology topology,
-                                        FlowRegistry flowRegistry, AtomicReference<String> lastTree) {
+    private static void logTableIfChanged(int selfId, RoutingNode node, Topology topology,
+                                          FlowRegistry flowRegistry, AtomicLong changeSequence,
+                                          AtomicReference<String> lastSnapshot) {
+        List<String> lines = new ArrayList<>();
         StringBuilder snapshot = new StringBuilder();
         for (int server : topology.servers().stream().sorted().toList()) {
-            snapshot.append("server ").append(server).append(": ");
+            StringBuilder line = new StringBuilder("server ").append(server).append(": ");
             node.table().route(server).ifPresentOrElse(entry -> {
-                snapshot.append("path ").append(entry.path())
+                line.append("path ").append(entry.path())
                         .append(" cost ").append(entry.cost())
                         .append(" parent ")
                         .append(entry.path().size() > 1 ? entry.path().get(1) : "self")
                         .append(" children ").append(node.destinationsFor(server));
-            }, () -> snapshot.append("no route"));
-            snapshot.append("; ");
+            }, () -> line.append("no route"));
+            lines.add(line.toString());
+            snapshot.append(line).append('\n');
         }
-        snapshot.append("alive ").append(node.liveness().aliveNeighbours());
+        StringBuilder tail = new StringBuilder("alive ").append(node.liveness().aliveNeighbours());
         Map<String, Integer> flowView = flowRegistry.currentView();
         if (!flowView.isEmpty()) {
-            snapshot.append("; flows ").append(flowView);
+            tail.append("; flows ").append(flowView);
         }
+        lines.add(tail.toString());
+        snapshot.append(tail);
+
         String current = snapshot.toString();
-        String previous = lastTree.getAndSet(current);
+        String previous = lastSnapshot.getAndSet(current);
         if (!current.equals(previous)) {
-            logNode(selfId, "tree: " + current);
+            long sequence = changeSequence.incrementAndGet();
+            logNode(selfId, "table change #" + sequence + ":");
+            for (String line : lines) {
+                logNode(selfId, "  " + line);
+            }
         }
     }
 
