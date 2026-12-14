@@ -1,0 +1,1 @@
+/opt/ott/target/libs/*

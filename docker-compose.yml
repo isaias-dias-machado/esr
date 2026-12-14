@@ -28,6 +28,15 @@ services:
       - ./volume:/volume
       - ./.bashrc:/root/.bashrc
       - ./topologies:/root/.coregui/xmls/topologies
+      # ott (TP2) runtime only, mounted read-only at /opt/ott — not the whole
+      # checkout. ott-cp-container.txt replaces target/ott-cp.txt, whose
+      # absolute ~/.m2 paths do not exist inside the container; it points at
+      # the mounted target/libs jars instead (java expands the libs/* wildcard).
+      - ./ott/scripts/ott.sh:/opt/ott/scripts/ott.sh:ro
+      - ./ott/target/classes:/opt/ott/target/classes:ro
+      - ./ott/target/libs:/opt/ott/target/libs:ro
+      - ./ott/resorces:/opt/ott/resorces:ro
+      - ./container/ott-cp-container.txt:/opt/ott/target/ott-cp.txt:ro
     privileged: true
     stdin_open: true
     tty: true
@@ -58,6 +67,15 @@ services:
       - ./volume:/volume
       - ./.bashrc:/root/.bashrc
       - ./topologies:/root/.coregui/xmls/topologies
+      # ott (TP2) runtime only, mounted read-only at /opt/ott — not the whole
+      # checkout. ott-cp-container.txt replaces target/ott-cp.txt, whose
+      # absolute ~/.m2 paths do not exist inside the container; it points at
+      # the mounted target/libs jars instead (java expands the libs/* wildcard).
+      - ./ott/scripts/ott.sh:/opt/ott/scripts/ott.sh:ro
+      - ./ott/target/classes:/opt/ott/target/classes:ro
+      - ./ott/target/libs:/opt/ott/target/libs:ro
+      - ./ott/resorces:/opt/ott/resorces:ro
+      - ./container/ott-cp-container.txt:/opt/ott/target/ott-cp.txt:ro
     privileged: true
     stdin_open: true
     tty: true

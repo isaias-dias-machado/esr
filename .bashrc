@@ -104,9 +104,9 @@ cd /volume
 
 export PATH="$PATH:/root/.local/bin"
 # --- ott (ESR TP2) — launcher alias ---
-# `ott` is the program (see ott/scripts/ott.sh). The alias appears once the
-# checkout is deployed into the container at /volume/tp2/ott; until then this
-# block is inert.
-if [ -x /volume/tp2/ott/scripts/ott.sh ]; then
-    alias ott='/volume/tp2/ott/scripts/ott.sh'
+# `ott` is the program (see ott/scripts/ott.sh). Only the runtime files of the
+# checkout are bind-mounted into the container at /opt/ott (docker-compose.yml);
+# until that mount exists this block is inert.
+if [ -x /opt/ott/scripts/ott.sh ]; then
+    alias ott='/opt/ott/scripts/ott.sh'
 fi
