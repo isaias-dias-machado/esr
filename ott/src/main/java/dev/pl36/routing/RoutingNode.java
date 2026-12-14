@@ -5,6 +5,7 @@ import dev.pl36.routing.api.OverlayTransport;
 import dev.pl36.routing.api.Scheduler;
 
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
@@ -15,7 +16,9 @@ import java.util.function.BiConsumer;
  *
  * <p>Purpose: on every period (the spec's Fairness) recompute the best
  * route to every known server from the neighbours' latest adverts and
- * REPLACE the stored ones (never min with old); then advertise the full
+ * REPLACE the stored ones (never min with old — except for the
+ * {@link #ROUTE_SWITCH_MARGIN_MICROS} hysteresis that pins the incumbent
+ * against RTT jitter); then advertise the full
  * current table to every alive neighbour. Recomputes also fire on advert
  * receipt and on neighbour down (event-driven speedups — the tick is the
  * guarantee). Known servers are the static scenario set (the spec's
@@ -36,6 +39,19 @@ public final class RoutingNode {
 
     /** The flood/heartbeat period: one recompute + advert round (Fairness). */
     public static final long DEFAULT_PERIOD_MILLIS = 500;
+
+    /**
+     * Route-switch margin in MICROSECONDS (0.1 s), fixed: hysteresis against
+     * RTT measurement jitter. A different-path candidate replaces the
+     * incumbent route only when it is cheaper by at least this margin, so
+     * sub-0.1 s cost jitter on an unchanged topology never swaps routes.
+     * Three cases bypass the margin: no incumbent (cold start / rejoin), the
+     * incumbent's parent is dead (recovery — replacing regardless of cost is
+     * what avoids count-to-infinity), and the candidate is the same path
+     * (its cost is refreshed, so a delay change on the current path stays
+     * visible in the table and the log).
+     */
+    public static final long ROUTE_SWITCH_MARGIN_MICROS = 100_000;
 
     private final int selfId;
     private final Topology topology;
@@ -131,20 +147,61 @@ public final class RoutingNode {
     }
 
     /**
-     * Purpose: the recompute-and-replace step for every known server —
-     * the spec's LearnPath applied per (node, server).
+     * Purpose: the recompute step for every known server — the spec's
+     * LearnPath applied per (node, server), with a switch margin: the new
+     * best candidate REPLACES the stored route when there is no incumbent,
+     * when the incumbent's parent is dead or no longer routes to the server
+     * (recovery — replacing regardless of cost is what avoids
+     * count-to-infinity), when the path is unchanged (cost refresh), or when
+     * the challenger beats the incumbent path AT CURRENT link weights by at
+     * least {@link #ROUTE_SWITCH_MARGIN_MICROS} (or ties it exactly, where the
+     * deterministic pid tie-break decides). Within-margin differences are
+     * RTT jitter, not a real change: the incumbent path stays pinned and only
+     * its cost is refreshed, so routes do not flap on an unchanged topology.
+     * No candidates still clears the route ("no route" — the honest
+     * Infinity, never a stale min-with-old route).
      */
     private synchronized void recomputeAndInstall() {
         for (int server : knownServers) {
-            RouteComputer.compute(selfId, server, topology, liveness, costs, adverts)
-                    .ifPresentOrElse(
-                            route -> table.install(new RouteEntry(server, route.path(), route.cost())),
-                            () -> {
-                                if (server != selfId) {
-                                    table.clear(server); // no candidates = no route (Infinity)
-                                }
-                            });
+            Optional<RouteComputer.ComputedRoute> computed =
+                    RouteComputer.compute(selfId, server, topology, liveness, costs, adverts);
+            if (computed.isEmpty()) {
+                if (server != selfId) {
+                    table.clear(server); // no candidates = no route (Infinity)
+                }
+                continue;
+            }
+            RouteEntry candidate = new RouteEntry(server, computed.get().path(), computed.get().cost());
+            RouteEntry incumbent = table.route(server).orElse(null);
+            if (incumbent == null || incumbentParentDead(incumbent)) {
+                table.install(candidate); // cold start / recovery: replace whatever the cost
+                continue;
+            }
+            if (candidate.path().equals(incumbent.path())) {
+                table.install(candidate); // same path: refresh its cost (delay change on it)
+                continue;
+            }
+            // Different path: compare against the incumbent's cost at CURRENT
+            // weights (the stored cost may be stale after a link degraded).
+            int parent = incumbent.path().get(1);
+            Optional<Long> incumbentFreshCost = adverts.advert(parent, server)
+                    .filter(RouteAdvert::hasRoute)
+                    .map(advert -> costs.weight(parent) + advert.cost());
+            if (incumbentFreshCost.isEmpty()) {
+                table.install(candidate); // the parent no longer routes to the server
+            } else if (candidate.cost() < incumbentFreshCost.get() - ROUTE_SWITCH_MARGIN_MICROS
+                    || candidate.cost() == incumbentFreshCost.get()) {
+                table.install(candidate); // clearly better, or an exact tie (pid tie-break)
+            } else {
+                // within the margin or worse: keep the pinned path, refresh its cost
+                table.install(new RouteEntry(server, incumbent.path(), incumbentFreshCost.get()));
+            }
         }
+    }
+
+    /** Purpose: the incumbent's first hop after self is gone — it must be replaced whatever the cost. */
+    private boolean incumbentParentDead(RouteEntry incumbent) {
+        return incumbent.path().size() < 2 || !liveness.isAlive(incumbent.path().get(1));
     }
 
     private synchronized void periodicTick() {
