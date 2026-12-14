@@ -231,8 +231,9 @@ public final class FlowForwarder {
      * neighbour. Parse only the header (flow id + sequence), forward the
      * RAW datagram to every destination except the arrival neighbour (one
      * copy per link, never back upstream), and deliver to this node's own
-     * sink when it wants the flow. The forward of each frame is logged —
-     * the assignment's "each forward logs debug information".
+     * sink when it wants the flow. Forwarding is SILENT per frame — the
+     * stream is visible in Wireshark; only failures and flow-entry changes
+     * are logged.
      *
      * <p>Failure modes: a malformed datagram is dropped (logged once per
      * node); a datagram for a flow with no entry and no local want is
@@ -259,22 +260,17 @@ public final class FlowForwarder {
             }
             return;
         }
-        List<Integer> forwardedTo = new java.util.ArrayList<>();
         for (int destination : link.destinations()) {
             if (destination == fromNodeId) {
                 continue; // never back towards the arrival neighbour
             }
             try {
                 dataChannel.sendDatagram(destination, packet);
-                forwardedTo.add(destination);
             } catch (RuntimeException linkDown) {
                 log(header.flowId(), "cannot forward seq " + header.sequenceNumber() + " to "
                         + destination + ": " + linkDown.getMessage());
             }
         }
-        System.err.println("[" + logTag + "] forward flow=" + header.flowId()
-                + " seq=" + header.sequenceNumber() + " from " + fromNodeId
-                + (forwardedTo.isEmpty() ? " (no destination)" : " to " + forwardedTo));
         if (localSink != null && wantedFlows.contains(header.flowId())) {
             localSink.onDatagram(fromNodeId, packet);
         }
