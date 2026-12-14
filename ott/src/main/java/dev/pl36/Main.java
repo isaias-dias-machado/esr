@@ -357,10 +357,12 @@ public class Main {
          * data channel and the scheduler.
          */
         void shutdown() {
-            logNode(logTag, "shutting down: sending GOODBYE to neighbours");
-            node.stopGracefully(); // cancels the ticks; unregister closes the messenger (GOODBYE)
-            flowRegistry.stop();
+            logNode(logTag, "shutting down: leaving flows, then GOODBYE to neighbours");
+            // LEAVE_FLOW first, while the messenger is still open —
+            // node.stopGracefully() closes it (GOODBYE) right after.
             flowForwarder.stop();
+            node.stopGracefully();
+            flowRegistry.stop();
             dataChannel.close();
             scheduler.close();
         }

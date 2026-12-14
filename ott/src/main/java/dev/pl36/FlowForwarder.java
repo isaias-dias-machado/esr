@@ -157,10 +157,15 @@ public final class FlowForwarder {
     }
 
     /**
-     * Purpose: stop the refresh/sweep tick and every owned source (the
-     * shutdown-hook counterpart of {@link #start()}).
+     * Purpose: graceful shutdown — withdraw every wanted flow first (a
+     * LeaveFlow upstream while the messenger is still open, so the path
+     * deactivates immediately instead of lingering until the interest
+     * sweep), then stop the refresh/sweep tick and every owned source.
      */
     public synchronized void stop() {
+        for (String flowId : wantedFlows.toArray(new String[0])) {
+            withdraw(flowId);
+        }
         if (tickHandle != null) {
             tickHandle.cancel();
         }
@@ -290,9 +295,19 @@ public final class FlowForwarder {
             return Optional.of(FlowEntry.local(flowId, sorted(link.destinations())));
         }
         return parentTowards(link.ownerServer()).map(parent -> new FlowEntry(
-                flowId, table.route(link.ownerServer()).orElseThrow().cost(),
+                flowId, table.route(link.ownerServer()).map(route -> route.cost()).orElse(0L),
                 FlowEntry.Origin.REMOTE, parent, sorted(link.destinations()),
                 link.destinations().isEmpty() ? FlowEntry.State.INACTIVE : FlowEntry.State.ACTIVE));
+    }
+
+    /**
+     * Purpose: the entry as a log string, tolerant of a vanished route to
+     * the owner (reroute / server-death window before the sweep): never
+     * throws on the messenger's delivery thread.
+     */
+    private String entryText(String flowId) {
+        return entryFor(flowId).map(FlowEntry::toString)
+                .orElse("no entry (no route to the owner right now)");
     }
 
     private synchronized void onWantFlow(int fromNeighbour, String flowId) {
@@ -340,7 +355,7 @@ public final class FlowForwarder {
             }
         } else {
             links.put(flowId, new FlowLink(link.ownerServer(), remaining, link.lastRefreshMillis()));
-            log(flowId, "leave from " + fromNeighbour + ": entry now " + entryFor(flowId).orElseThrow());
+            log(flowId, "leave from " + fromNeighbour + ": entry now " + entryText(flowId));
         }
     }
 
@@ -355,7 +370,7 @@ public final class FlowForwarder {
             links.put(flowId, new FlowLink(ownerServer, new HashSet<>(Set.of(destination)),
                     scheduler.nowMillis()));
             log(flowId, "activation from " + destination + ": entry now "
-                    + entryFor(flowId).orElseThrow());
+                    + entryText(flowId));
             if (ownerServer == selfId) {
                 ensureSourceRunning(flowId);
             }
@@ -366,7 +381,7 @@ public final class FlowForwarder {
         links.put(flowId, new FlowLink(ownerServer, destinations, scheduler.nowMillis()));
         if (changed) {
             log(flowId, "activation from " + destination + ": entry now "
-                    + entryFor(flowId).orElseThrow());
+                    + entryText(flowId));
         }
     }
 
@@ -433,7 +448,7 @@ public final class FlowForwarder {
             } else {
                 links.put(flowId, new FlowLink(link.ownerServer(), remaining, link.lastRefreshMillis()));
                 log(flowId, "destination " + neighbourId + " died: entry now "
-                        + entryFor(flowId).orElseThrow());
+                        + entryText(flowId));
             }
         }
     }
