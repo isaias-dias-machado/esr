@@ -33,11 +33,11 @@ import java.util.TreeMap;
  * messenger's threads deliver adverts, the scheduler thread advertises);
  * the merged view is deterministic — a node's OWN flows always win over
  * learned claims (it trusts what it serves), and a conflict between two
- * learned owners resolves to the owner with the LOWEST-COST route in the
- * local table (the nearest server serves you, per the assignment's
- * metric-driven route construction), with an exact tie going to the
- * smallest server id. Only flows whose owner the local routing table can
- * still route to appear in the view.</p>
+ * learned owners resolves by the route metric chain: LOWEST-COST route
+ * first (per the assignment's metric-driven route construction), then the
+ * SHORTER path (fewer hops), and only on a full tie the smallest server
+ * id, so the view stays deterministic. Only flows whose owner the local
+ * routing table can still route to appear in the view.</p>
  *
  * <p>Failure modes: a lost or duplicated advert only delays learning by
  * one period; a malformed FlowAdvert never reaches this registry (the
@@ -199,9 +199,10 @@ public final class FlowRegistry {
 
     /**
      * Purpose: conflict resolution between two learned owners of the same
-     * flow — the owner this node can reach at the LOWEST route cost wins
-     * (nearest server serves you); an exact tie resolves to the smaller id
-     * so the view stays deterministic. An owner with no route loses.
+     * flow — the metric chain decides: the owner reachable at the LOWEST
+     * route cost wins; on an exact cost tie the SHORTER path (fewer hops)
+     * wins; only on a full tie the smaller id, so every node computes the
+     * same view deterministically. An owner with no route loses.
      */
     private int nearestOwner(int learnedOwner, int otherLearnedOwner) {
         long costA = routeCostMicros(learnedOwner);
@@ -209,10 +210,19 @@ public final class FlowRegistry {
         if (costA != costB) {
             return costA < costB ? learnedOwner : otherLearnedOwner;
         }
+        int lengthA = routeLength(learnedOwner);
+        int lengthB = routeLength(otherLearnedOwner);
+        if (lengthA != lengthB) {
+            return lengthA < lengthB ? learnedOwner : otherLearnedOwner;
+        }
         return Math.min(learnedOwner, otherLearnedOwner);
     }
 
     private long routeCostMicros(int server) {
         return table.route(server).map(route -> route.cost()).orElse(Long.MAX_VALUE);
+    }
+
+    private int routeLength(int server) {
+        return table.route(server).map(route -> route.path().size()).orElse(Integer.MAX_VALUE);
     }
 }

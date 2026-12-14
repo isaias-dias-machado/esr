@@ -6,8 +6,10 @@ import dev.pl36.routing.LivenessService;
 import dev.pl36.routing.RoutingNode;
 import dev.pl36.routing.Topology;
 import dev.pl36.routing.TopologyFixtures;
+import dev.pl36.scenario.Neighbor;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -77,6 +79,14 @@ class FlowRegistryTest {
             nodes.get(id).stopGracefully();
             registries.get(id).stop();
         }
+
+        /** Inject a settled RTT on a link — both endpoints, 40 EWMA samples. */
+        void injectRtt(int a, int b, long rttMicros) {
+            for (int i = 0; i < 40; i++) {
+                nodes.get(a).costs().noteRttSample(b, rttMicros);
+                nodes.get(b).costs().noteRttSample(a, rttMicros);
+            }
+        }
     }
 
     @Test
@@ -126,12 +136,34 @@ class FlowRegistryTest {
 
         // fiveS2 is the line 1-2-3-4-5 with a 2-4 chord, uniform weights:
         // node 2 is 1 hop from server 1 and 2 from server 5; node 3 is 2
-        // hops from both (exact tie -> smallest id); node 4 is 2 hops from
-        // server 1 and 1 from server 5.
+        // hops from both (cost AND length tie -> smallest id); node 4 is
+        // 2 hops from server 1 and 1 from server 5.
         assertEquals(Optional.of(1), world.registry(2).serverOf("movie.Mjpeg"), "node 2: 1 hop to 1");
         assertEquals(Optional.of(1), world.registry(3).serverOf("movie.Mjpeg"),
-                "node 3: exact cost tie resolves to the smallest server id");
+                "node 3: full cost+length tie resolves to the smallest server id");
         assertEquals(Optional.of(5), world.registry(4).serverOf("movie.Mjpeg"), "node 4: 1 hop to 5");
+    }
+
+    @Test
+    void equalCostConflictResolvesToTheShorterPathBeforeTheId() {
+        // Node 3 reaches server 5 in 2 hops (3-4-5) and server 1 in 3 hops
+        // (3-2-6-1). Settle the 3-4 and 4-5 links at 1500 µs each so both
+        // routes cost exactly 3000 µs: the cost ties, the lengths differ,
+        // and the shorter path to server 5 must win BEFORE the id rule
+        // (which alone would pick server 1).
+        Topology topology = new Topology(Set.of(1, 2, 3, 4, 5, 6), Set.of(1, 5),
+                Set.of(new Neighbor(List.of(1, 6)), new Neighbor(List.of(2, 6)),
+                        new Neighbor(List.of(2, 3)), new Neighbor(List.of(3, 4)),
+                        new Neighbor(List.of(4, 5))));
+        FlowWorld world = new FlowWorld(topology,
+                Map.of(1, Set.of("movie.Mjpeg"), 5, Set.of("movie.Mjpeg")));
+        world.injectRtt(3, 4, 3_000); // one-way cost 1500 µs
+        world.injectRtt(4, 5, 3_000); // one-way cost 1500 µs
+
+        world.clock.advanceTo(4 * PERIOD);
+
+        assertEquals(Optional.of(5), world.registry(3).serverOf("movie.Mjpeg"),
+                "equal cost, shorter path to 5 wins before the smallest-id rule");
     }
 
     @Test
