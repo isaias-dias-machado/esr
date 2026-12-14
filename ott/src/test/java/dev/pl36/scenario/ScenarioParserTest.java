@@ -176,16 +176,16 @@ class ScenarioParserTest {
                     Map.entry(4, NodeRole.CLIENT), Map.entry(5, NodeRole.CLIENT));
 
     /**
-     * Scenario 3: two servers (ids 1 and 6 — the group decision for the
-     * assignment's "at least 2 servers"), five clients (ids 4, 8-11), the
-     * rest relays (ids 2, 3, 5, 7).
+     * Scenario 3: two servers (ids 1 and 9 — the group decision for the
+     * assignment's "at least 2 servers"), four clients (ids 4, 8, 10, 11),
+     * the rest relays (ids 2, 3, 5, 6, 7).
      */
     private static final Map<Integer, NodeRole> SCENARIO_3_ROLES = Map.ofEntries(
             Map.entry(1, NodeRole.SERVER), Map.entry(2, NodeRole.RELAY),
             Map.entry(3, NodeRole.RELAY), Map.entry(4, NodeRole.CLIENT),
-            Map.entry(5, NodeRole.RELAY), Map.entry(6, NodeRole.SERVER),
+            Map.entry(5, NodeRole.RELAY), Map.entry(6, NodeRole.RELAY),
             Map.entry(7, NodeRole.RELAY), Map.entry(8, NodeRole.CLIENT),
-            Map.entry(9, NodeRole.CLIENT), Map.entry(10, NodeRole.CLIENT),
+            Map.entry(9, NodeRole.SERVER), Map.entry(10, NodeRole.CLIENT),
             Map.entry(11, NodeRole.CLIENT));
 
     @Test

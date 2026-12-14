@@ -23,7 +23,7 @@ nodes:
   - id: 6
     ip_addr: 10.0.5.1/30
     description: "n2"
-    role: server
+    role: relay
   - id: 7
     ip_addr: 10.0.12.1/30
     description: "n5"
@@ -35,7 +35,7 @@ nodes:
   - id: 9
     ip_addr: 10.1.11.18/24
     description: "n18"
-    role: client
+    role: server
   - id: 10
     ip_addr: 10.1.12.19/24
     description: "n19"
