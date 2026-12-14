@@ -213,24 +213,25 @@ public class Main {
                 ? Map.of(DEFAULT_FLOW_ID, Path.of(DEFAULT_VIDEO_FILE))
                 : Map.of();
 
-        OverlayWiring overlay = OverlayWiring.start(selfId, scenario, config, ownedVideos, framePeriodMillis);
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(selfId), "ott-shutdown"));
+        String logTag = self.role().yamlName() + " " + selfId;
+        OverlayWiring overlay = OverlayWiring.start(logTag, selfId, scenario, config, ownedVideos, framePeriodMillis);
+        Runtime.getRuntime().addShutdownHook(new Thread(overlay::shutdown, "ott-shutdown"));
 
         switch (self.role()) {
             case SERVER -> System.out.printf(
-                    "node %d: role server — owns flow '%s' (%s), announced to the overlay; "
+                    "%s: role server — owns flow '%s' (%s), announced to the overlay; "
                             + "streams as clients activate it%n",
-                    selfId, DEFAULT_FLOW_ID, DEFAULT_VIDEO_FILE);
+                    logTag, DEFAULT_FLOW_ID, DEFAULT_VIDEO_FILE);
             case CLIENT -> {
                 StreamSink sink = new StreamSink(DEFAULT_FLOW_ID, new ConsoleFrameHandler());
                 overlay.flowForwarder().setFrameHandler(DEFAULT_FLOW_ID, sink);
                 overlay.flowForwarder().want(DEFAULT_FLOW_ID);
                 System.out.printf(
-                        "node %d: role client — wants flow '%s' over the overlay (activation refreshed "
+                        "%s: role client — wants flow '%s' over the overlay (activation refreshed "
                                 + "every %d ms; frames arrive on the scenario data port)%n",
-                        selfId, DEFAULT_FLOW_ID, config.routing().routingPeriodMillis());
+                        logTag, DEFAULT_FLOW_ID, config.routing().routingPeriodMillis());
             }
-            case RELAY -> System.out.printf("node %d: role relay — forwarding only%n", selfId);
+            case RELAY -> System.out.printf("%s: role relay — forwarding only%n", logTag);
         }
 
         // The messenger's threads are virtual (daemon) threads and do not keep
@@ -278,7 +279,8 @@ public class Main {
      * change-driven routing-table logger — the composition of Main that makes
      * tlaplus/spec.tla run for real.
      */
-    private record OverlayWiring(RoutingNode node,
+    private record OverlayWiring(String logTag,
+                                 RoutingNode node,
                                  FlowRegistry flowRegistry,
                                  FlowForwarder flowForwarder,
                                  TcpControlMessenger messenger,
@@ -295,7 +297,7 @@ public class Main {
          *                         streamed on activation
          * @param framePeriodMillis the frame period of the owned sources
          */
-        static OverlayWiring start(int selfId, Scenario scenario, OttConfig config,
+        static OverlayWiring start(String logTag, int selfId, Scenario scenario, OttConfig config,
                                    Map<String, Path> ownedVideos, long framePeriodMillis) {
             RoutingTable routingTable = RoutingTable.from(scenario, selfId);
             System.out.println(routingTable);
@@ -323,6 +325,7 @@ public class Main {
                     node.liveness(), overlayTransport, scheduler,
                     config.routing().routingPeriodMillis(), config.flowInterestTimeoutMillis(),
                     dataChannel, ownedVideos, framePeriodMillis);
+            flowForwarder.setLogTag(logTag);
             node.setFlowLayerListener((fromNodeId, message) -> {
                 if (message instanceof FlowAdvert) {
                     flowRegistry.onFlowMessage(fromNodeId, message);
@@ -338,14 +341,14 @@ public class Main {
             AtomicLong changeSequence = new AtomicLong();
             AtomicReference<String> lastSnapshot = new AtomicReference<>("");
             scheduler.scheduleAtFixedRate(config.treeLogPeriodMillis(), () ->
-                    logTableIfChanged(selfId, node, topology, flowRegistry, changeSequence, lastSnapshot));
+                    logTableIfChanged(logTag, node, topology, flowRegistry, changeSequence, lastSnapshot));
 
             messenger.start();
             node.start();
             flowRegistry.start();
             flowForwarder.start();
             dataChannel.start();
-            return new OverlayWiring(node, flowRegistry, flowForwarder, messenger, scheduler, dataChannel);
+            return new OverlayWiring(logTag, node, flowRegistry, flowForwarder, messenger, scheduler, dataChannel);
         }
 
         /**
@@ -353,8 +356,8 @@ public class Main {
          * neighbours (SIGINT/SIGTERM; {@code kill -9} runs no code), then the
          * data channel and the scheduler.
          */
-        void shutdown(int selfId) {
-            logNode(selfId, "shutting down: sending GOODBYE to neighbours");
+        void shutdown() {
+            logNode(logTag, "shutting down: sending GOODBYE to neighbours");
             node.stopGracefully(); // cancels the ticks; unregister closes the messenger (GOODBYE)
             flowRegistry.stop();
             flowForwarder.stop();
@@ -364,10 +367,11 @@ public class Main {
     }
 
     /**
-     * Purpose: one node-mode log line, in the same format as the transport's.
+     * Purpose: one node-mode log line, prefixed with the node's ROLE and id
+     * (e.g. {@code [server 0]}), in the same format as the transport's.
      */
-    private static void logNode(int selfId, String text) {
-        System.err.println("[node " + selfId + "] " + text);
+    private static void logNode(String logTag, String text) {
+        System.err.println("[" + logTag + "] " + text);
     }
 
     /**
@@ -387,7 +391,7 @@ public class Main {
      * parent, children, alive and flow changes are never thresholded.
      * Route selection itself always uses the exact µs cost.</p>
      */
-    private static void logTableIfChanged(int selfId, RoutingNode node, Topology topology,
+    private static void logTableIfChanged(String logTag, RoutingNode node, Topology topology,
                                           FlowRegistry flowRegistry, AtomicLong changeSequence,
                                           AtomicReference<String> lastSnapshot) {
         List<String> lines = new ArrayList<>();
@@ -428,9 +432,9 @@ public class Main {
         String previous = lastSnapshot.getAndSet(current);
         if (!current.equals(previous)) {
             long sequence = changeSequence.incrementAndGet();
-            logNode(selfId, "table change #" + sequence + ":");
+            logNode(logTag, "table change #" + sequence + ":");
             for (String line : lines) {
-                logNode(selfId, "  " + line);
+                logNode(logTag, "  " + line);
             }
         }
     }
@@ -506,9 +510,9 @@ public class Main {
                                          OverlaySpec overlaySpec, OttConfig config) throws Exception {
         if (overlaySpec != null) {
             OverlayWiring overlay =
-                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config,
-                            ownedFlows, framePeriodMillis);
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
+                    OverlayWiring.start("server " + overlaySpec.nodeId(), overlaySpec.nodeId(),
+                            overlaySpec.scenario(), config, ownedFlows, framePeriodMillis);
+            Runtime.getRuntime().addShutdownHook(new Thread(overlay::shutdown,
                     "ott-shutdown"));
             System.out.printf("server: joined the overlay as node %d (scenario port %d)%n",
                     overlaySpec.nodeId(), overlaySpec.scenario().port());
@@ -595,8 +599,9 @@ public class Main {
         // tree, the sources' frames hop relay by relay.
         if (overlaySpec != null) {
             OverlayWiring overlay =
-                    OverlayWiring.start(overlaySpec.nodeId(), overlaySpec.scenario(), config, Map.of(), 0);
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> overlay.shutdown(overlaySpec.nodeId()),
+                    OverlayWiring.start("client " + overlaySpec.nodeId(), overlaySpec.nodeId(),
+                            overlaySpec.scenario(), config, Map.of(), 0);
+            Runtime.getRuntime().addShutdownHook(new Thread(overlay::shutdown,
                     "ott-shutdown"));
             System.out.printf("client: joined the overlay as node %d (scenario port %d)%n",
                     overlaySpec.nodeId(), overlaySpec.scenario().port());

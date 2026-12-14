@@ -245,11 +245,11 @@ public final class UdpDataTransport implements DataChannel {
     }
 
     /**
-     * Purpose: one log line, prefixed with this node's id, in the same format
-     * as {@link TcpControlMessenger}.
+     * Purpose: one log line, prefixed with this node's role and id, in the
+     * same format as {@link TcpControlMessenger}.
      */
     private void log(String text) {
-        System.err.println("[node " + table.self().id() + "] " + text);
+        System.err.println("[" + table.self().role().yamlName() + " " + table.self().id() + "] " + text);
     }
 
     /** The lifecycle states of a data channel. */

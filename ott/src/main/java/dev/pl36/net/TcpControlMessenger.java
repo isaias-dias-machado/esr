@@ -722,11 +722,11 @@ public final class TcpControlMessenger implements ControlMessenger {
     }
 
     /**
-     * Purpose: one log line, prefixed with this node's id, readable in a
-     * CORE terminal.
+     * Purpose: one log line, prefixed with this node's role and id (e.g.
+     * {@code [relay 3]}), readable in a CORE terminal.
      */
     private void log(String text) {
-        System.err.println("[node " + table.self().id() + "] " + text);
+        System.err.println("[" + table.self().role().yamlName() + " " + table.self().id() + "] " + text);
     }
 
     /** The lifecycle states of a messenger. */

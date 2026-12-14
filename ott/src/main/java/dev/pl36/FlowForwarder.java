@@ -66,6 +66,8 @@ public final class FlowForwarder {
     }
 
     private final int selfId;
+    /** Log prefix, e.g. {@code "server 0"} — set by Main from the YAML role. */
+    private String logTag;
     private final FlowRegistry registry;
     private final FlowTable table;
     private final LivenessService liveness;
@@ -124,6 +126,15 @@ public final class FlowForwarder {
         this.dataChannel = dataChannel;
         this.ownedVideos = Map.copyOf(ownedVideos);
         this.framePeriodMillis = framePeriodMillis;
+        this.logTag = "node " + selfId;
+    }
+
+    /**
+     * Purpose: set the log prefix (role + id, e.g. {@code "client 2"}) —
+     * called by the composition root once the node's role is known.
+     */
+    public void setLogTag(String logTag) {
+        this.logTag = logTag;
     }
 
     /**
@@ -256,7 +267,7 @@ public final class FlowForwarder {
                         + destination + ": " + linkDown.getMessage());
             }
         }
-        System.err.println("[node " + selfId + "] forward flow=" + header.flowId()
+        System.err.println("[" + logTag + "] forward flow=" + header.flowId()
                 + " seq=" + header.sequenceNumber() + " from " + fromNodeId
                 + (forwardedTo.isEmpty() ? " (no destination)" : " to " + forwardedTo));
         if (localSink != null && wantedFlows.contains(header.flowId())) {
@@ -528,7 +539,7 @@ public final class FlowForwarder {
     }
 
     private void log(String flowId, String text) {
-        System.err.println("[node " + selfId + "] flow '" + flowId + "': " + text);
+        System.err.println("[" + logTag + "] flow '" + flowId + "': " + text);
     }
 
     private void logOnce(String flowId, String text) {
