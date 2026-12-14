@@ -380,10 +380,12 @@ public class Main {
      * Purpose: reprint the node's routing table whenever it changes. Every
      * detected change prints a header line carrying the change's sequence
      * number ({@code table change #N:}), then ONE LINE PER SERVER ENTRY —
-     * the WINNING route to that server (marked {@code (winning)}): path,
-     * cost (displayed in seconds, rounded to the millisecond), parent and
-     * children — and a final line with the alive neighbours and the
-     * flow→server view.
+     * every known route to each server: path, cost (displayed in seconds,
+     * rounded to the millisecond), parent and children — and a final line
+     * with the alive neighbours and the flow→server view. The mark
+     * {@code (winning)} is GLOBAL, not per server: only the route to the
+     * owner of each flow in the current view — the route actually carrying
+     * streamed data — is marked.
      *
      * <p>Two things keep the log sparse. (1) The snapshot comparison: an
      * unchanged table is not reprinted. (2) The cost-log threshold
@@ -399,6 +401,10 @@ public class Main {
                                           AtomicReference<String> lastSnapshot) {
         List<String> lines = new ArrayList<>();
         StringBuilder snapshot = new StringBuilder();
+        Map<String, Integer> flowView = flowRegistry.currentView();
+        // The global winner: the owner(s) of the flows in the current view —
+        // only routes to those servers are marked (winning).
+        Set<Integer> winningServers = Set.copyOf(flowView.values());
         for (int server : topology.servers().stream().sorted().toList()) {
             StringBuilder line = new StringBuilder("server ").append(server).append(": ");
             StringBuilder snap = new StringBuilder("server ").append(server).append(": ");
@@ -408,16 +414,17 @@ public class Main {
                         Math.floorDiv(costMicros, COST_LOG_THRESHOLD_MICROS) * COST_LOG_THRESHOLD_MICROS;
                 String parent = entry.path().size() > 1 ? String.valueOf(entry.path().get(1)) : "self";
                 String children = node.destinationsFor(server).toString();
+                String mark = winningServers.contains(server) ? " (winning)" : "";
                 line.append("path ").append(entry.path())
                         .append(" cost ").append(costSeconds(costMicros))
                         .append(" parent ").append(parent)
                         .append(" children ").append(children)
-                        .append(" (winning)");
+                        .append(mark);
                 snap.append("path ").append(entry.path())
                         .append(" cost~").append(quantizedCostMicros)
                         .append(" parent ").append(parent)
                         .append(" children ").append(children)
-                        .append(" (winning)");
+                        .append(mark);
             }, () -> {
                 line.append("no route");
                 snap.append("no route");
@@ -426,7 +433,6 @@ public class Main {
             snapshot.append(snap).append('\n');
         }
         StringBuilder tail = new StringBuilder("alive ").append(node.liveness().aliveNeighbours());
-        Map<String, Integer> flowView = flowRegistry.currentView();
         if (!flowView.isEmpty()) {
             tail.append("; flows ").append(flowView);
         }
