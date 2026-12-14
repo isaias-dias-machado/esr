@@ -1,6 +1,6 @@
 services:
-  core: 
-    build: 
+  core:
+    build:
       context: container
     container_name: core
     command: core-daemon
@@ -22,7 +22,7 @@ services:
       - OTT_GOODBYE_FLUSH_MILLIS=500
       - OTT_TREE_LOG_PERIOD_MILLIS=1000
       - OTT_FLOW_INTEREST_TIMEOUT_MILLIS=3000
-      - OTT_FPS=10
+      - OTT_FPS=1
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ./volume:/volume
@@ -79,3 +79,4 @@ services:
     privileged: true
     stdin_open: true
     tty: true
+

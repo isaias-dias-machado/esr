@@ -158,7 +158,11 @@ own clock. The smoothed one-way delay (RTT/2) is the link cost
 that path costs accumulate.
 
 ANNOUNCE carries the flow-to-streamer map instead and is propagated in the same
-way as ROUTE\_ADVERT.
+way as ROUTE\_ADVERT. When several streamer servers offer the same flow, each
+node resolves the conflict locally with the metric chain: the owner reachable
+at the lowest route cost wins, then the shorter path, and only on a full tie
+the smallest server id --- so a client pulls the flow from the nearest server,
+not from a fixed one.
 
 A client activates a flow with WANT\_FLOW, which is routed hop-by-hop upstream
 towards the streamer server and installs the per-flow forwarding entries along the path;
@@ -325,6 +329,11 @@ lowest end-to-end one-way latency. If several routes have exactly the same
 cost, the tie is broken deterministically in favour of the route advertised
 by the neighbour with the smallest id. Until the first sample arrives, a link
 reports a fixed default cost.
+
+To keep routes pinned against measurement noise, a challenger route must beat
+the incumbent by at least $0.1$ s at the current link weights before it
+replaces it; smaller differences and exact ties keep the incumbent, so RTT
+jitter alone never causes route flapping.
 
 % ======================================================================
 \section{Conclusions and future work}
