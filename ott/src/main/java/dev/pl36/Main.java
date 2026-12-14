@@ -108,14 +108,14 @@ public class Main {
     private static final Set<String> MULTI_VALUE_FLAGS = Set.of("video", "want", "flow");
 
     /**
-     * Cost-log threshold in MICROSECONDS, fixed default logging behaviour: a
-     * route's cost only counts as changed in the routing-table log when it
-     * moved by at least this much, so EWMA jitter below 1 ms never prints a
-     * new block. Route selection is unaffected — it always uses the exact
-     * µs cost. The logged cost itself is displayed in seconds rounded to
-     * the millisecond, which matches this threshold (1 ms = 1000 µs).
+     * Cost-log threshold, fixed default logging behaviour: a route's cost
+     * only counts as changed in the routing-table log when it moved by at
+     * least 0.1 s (100 ms = 100_000 µs), so smaller EWMA fluctuations never
+     * print a new block. Route selection is unaffected — it always uses the
+     * exact µs cost. The logged cost itself is displayed in seconds rounded
+     * to the millisecond.
      */
-    private static final long COST_LOG_THRESHOLD_MICROS = 1_000;
+    private static final long COST_LOG_THRESHOLD_MICROS = 100_000;
 
     private static final String HELP = """
             usage:
@@ -383,7 +383,7 @@ public class Main {
      * ({@link #COST_LOG_THRESHOLD_MICROS}): the snapshot carries the cost
      * QUANTIZED to the threshold, so sub-threshold EWMA jitter (the
      * fluctuation of the smoothed RTT) does not count as a change and does
-     * not print a new block — only a cost move of at least 1 ms does. Path,
+     * not print a new block — only a cost move of at least 0.1 s does. Path,
      * parent, children, alive and flow changes are never thresholded.
      * Route selection itself always uses the exact µs cost.</p>
      */
