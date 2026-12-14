@@ -378,8 +378,9 @@ public class Main {
      * Purpose: reprint the node's routing table whenever it changes. Every
      * detected change prints a header line carrying the change's sequence
      * number ({@code table change #N:}), then ONE LINE PER SERVER ENTRY —
-     * path, cost (displayed in seconds, rounded to the millisecond), parent
-     * and children — and a final line with the alive neighbours and the
+     * the WINNING route to that server (marked {@code (winning)}): path,
+     * cost (displayed in seconds, rounded to the millisecond), parent and
+     * children — and a final line with the alive neighbours and the
      * flow→server view.
      *
      * <p>Two things keep the log sparse. (1) The snapshot comparison: an
@@ -408,11 +409,13 @@ public class Main {
                 line.append("path ").append(entry.path())
                         .append(" cost ").append(costSeconds(costMicros))
                         .append(" parent ").append(parent)
-                        .append(" children ").append(children);
+                        .append(" children ").append(children)
+                        .append(" (winning)");
                 snap.append("path ").append(entry.path())
                         .append(" cost~").append(quantizedCostMicros)
                         .append(" parent ").append(parent)
-                        .append(" children ").append(children);
+                        .append(" children ").append(children)
+                        .append(" (winning)");
             }, () -> {
                 line.append("no route");
                 snap.append("no route");
