@@ -118,16 +118,20 @@ class FlowRegistryTest {
     }
 
     @Test
-    void conflictingOwnersResolveToTheSmallestServer() {
+    void conflictingOwnersResolveToTheNearestServer() {
         FlowWorld world = new FlowWorld(TopologyFixtures.fiveS2(),
                 Map.of(1, Set.of("movie.Mjpeg"), 5, Set.of("movie.Mjpeg")));
 
         world.clock.advanceTo(4 * PERIOD);
 
-        for (int relay = 2; relay <= 4; relay++) {
-            assertEquals(Optional.of(1), world.registry(relay).serverOf("movie.Mjpeg"),
-                    "the deterministic tie-break is the smallest server id");
-        }
+        // fiveS2 is the line 1-2-3-4-5 with a 2-4 chord, uniform weights:
+        // node 2 is 1 hop from server 1 and 2 from server 5; node 3 is 2
+        // hops from both (exact tie -> smallest id); node 4 is 2 hops from
+        // server 1 and 1 from server 5.
+        assertEquals(Optional.of(1), world.registry(2).serverOf("movie.Mjpeg"), "node 2: 1 hop to 1");
+        assertEquals(Optional.of(1), world.registry(3).serverOf("movie.Mjpeg"),
+                "node 3: exact cost tie resolves to the smallest server id");
+        assertEquals(Optional.of(5), world.registry(4).serverOf("movie.Mjpeg"), "node 4: 1 hop to 5");
     }
 
     @Test
