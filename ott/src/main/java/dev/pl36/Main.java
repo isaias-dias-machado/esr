@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -105,6 +106,16 @@ public class Main {
 
     /** Flags that may repeat and therefore collect a list of values. */
     private static final Set<String> MULTI_VALUE_FLAGS = Set.of("video", "want", "flow");
+
+    /**
+     * Cost-log threshold in MICROSECONDS, fixed default logging behaviour: a
+     * route's cost only counts as changed in the routing-table log when it
+     * moved by at least this much, so EWMA jitter below 1 ms never prints a
+     * new block. Route selection is unaffected — it always uses the exact
+     * µs cost. The logged cost itself is displayed in seconds rounded to
+     * the millisecond, which matches this threshold (1 ms = 1000 µs).
+     */
+    private static final long COST_LOG_THRESHOLD_MICROS = 1_000;
 
     private static final String HELP = """
             usage:
@@ -363,12 +374,18 @@ public class Main {
      * Purpose: reprint the node's routing table whenever it changes. Every
      * detected change prints a header line carrying the change's sequence
      * number ({@code table change #N:}), then ONE LINE PER SERVER ENTRY —
-     * path, cost, parent and children (the professor's most-wanted
-     * evidence) — and a final line with the alive neighbours and the
-     * flow→server view. The snapshot comparison keeps the log sparse:
-     * an unchanged table is not reprinted, so every printed block is a
-     * real change — a reroute, a cost update from a new RTT sample, a lost
-     * route, a learned flow.
+     * path, cost (displayed in seconds, rounded to the millisecond), parent
+     * and children — and a final line with the alive neighbours and the
+     * flow→server view.
+     *
+     * <p>Two things keep the log sparse. (1) The snapshot comparison: an
+     * unchanged table is not reprinted. (2) The cost-log threshold
+     * ({@link #COST_LOG_THRESHOLD_MICROS}): the snapshot carries the cost
+     * QUANTIZED to the threshold, so sub-threshold EWMA jitter (the
+     * fluctuation of the smoothed RTT) does not count as a change and does
+     * not print a new block — only a cost move of at least 1 ms does. Path,
+     * parent, children, alive and flow changes are never thresholded.
+     * Route selection itself always uses the exact µs cost.</p>
      */
     private static void logTableIfChanged(int selfId, RoutingNode node, Topology topology,
                                           FlowRegistry flowRegistry, AtomicLong changeSequence,
@@ -377,15 +394,27 @@ public class Main {
         StringBuilder snapshot = new StringBuilder();
         for (int server : topology.servers().stream().sorted().toList()) {
             StringBuilder line = new StringBuilder("server ").append(server).append(": ");
+            StringBuilder snap = new StringBuilder("server ").append(server).append(": ");
             node.table().route(server).ifPresentOrElse(entry -> {
+                long costMicros = entry.cost();
+                long quantizedCostMicros =
+                        Math.floorDiv(costMicros, COST_LOG_THRESHOLD_MICROS) * COST_LOG_THRESHOLD_MICROS;
+                String parent = entry.path().size() > 1 ? String.valueOf(entry.path().get(1)) : "self";
+                String children = node.destinationsFor(server).toString();
                 line.append("path ").append(entry.path())
-                        .append(" cost ").append(entry.cost())
-                        .append(" parent ")
-                        .append(entry.path().size() > 1 ? entry.path().get(1) : "self")
-                        .append(" children ").append(node.destinationsFor(server));
-            }, () -> line.append("no route"));
+                        .append(" cost ").append(costSeconds(costMicros))
+                        .append(" parent ").append(parent)
+                        .append(" children ").append(children);
+                snap.append("path ").append(entry.path())
+                        .append(" cost~").append(quantizedCostMicros)
+                        .append(" parent ").append(parent)
+                        .append(" children ").append(children);
+            }, () -> {
+                line.append("no route");
+                snap.append("no route");
+            });
             lines.add(line.toString());
-            snapshot.append(line).append('\n');
+            snapshot.append(snap).append('\n');
         }
         StringBuilder tail = new StringBuilder("alive ").append(node.liveness().aliveNeighbours());
         Map<String, Integer> flowView = flowRegistry.currentView();
@@ -404,6 +433,15 @@ public class Main {
                 logNode(selfId, "  " + line);
             }
         }
+    }
+
+    /**
+     * Purpose: format a cost (integer MICROSECONDS) for the log as seconds
+     * rounded to the millisecond. 1 ms = 1000 µs, so every µs value maps
+     * cleanly to three decimals — e.g. 5576 µs prints as {@code "0.006 s"}.
+     */
+    private static String costSeconds(long costMicros) {
+        return String.format(Locale.ROOT, "%.3f s", costMicros / 1_000_000.0);
     }
 
     /**
